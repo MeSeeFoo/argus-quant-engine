@@ -15,10 +15,14 @@ public final class IndicatorConfiguration extends ModelConfiguration {
    *
    * @param inputs the indicator's inputs, at least one, with unique names
    * @param outputs its values, at least one, with unique names, in publishing order
+   * @param outputPublishFailPolicy what the engine does with an output it fails to publish
    * @throws IllegalArgumentException if there is no input or no value, or two share a name
    */
-  public IndicatorConfiguration(List<InputDefinition> inputs, List<OutputDefinition> outputs) {
-    super(inputs, outputs);
+  public IndicatorConfiguration(
+      List<InputDefinition> inputs,
+      List<OutputDefinition> outputs,
+      OutputPublishFailPolicy outputPublishFailPolicy) {
+    super(inputs, outputs, outputPublishFailPolicy);
     if (outputs().isEmpty()) {
       throw new IllegalArgumentException("an indicator needs at least one output");
     }
@@ -34,7 +38,8 @@ public final class IndicatorConfiguration extends ModelConfiguration {
   }
 
   /** Builds an {@link IndicatorConfiguration}. Not thread-safe; used once, at registration. */
-  public static final class Builder extends ModelConfiguration.Builder<Builder> {
+  public static final class Builder
+      extends ModelConfiguration.Builder<Builder, IndicatorConfiguration> {
 
     private final List<OutputDefinition> outputs = new ArrayList<>();
 
@@ -55,14 +60,9 @@ public final class IndicatorConfiguration extends ModelConfiguration {
       return this;
     }
 
-    /**
-     * Builds the configuration with what was added so far.
-     *
-     * @return the configuration
-     * @throws IllegalArgumentException if there is no input or no value, or two share a name
-     */
+    @Override
     public IndicatorConfiguration build() {
-      return new IndicatorConfiguration(inputs, outputs);
+      return new IndicatorConfiguration(inputs, outputs, outputPublishFailPolicy);
     }
 
     @Override

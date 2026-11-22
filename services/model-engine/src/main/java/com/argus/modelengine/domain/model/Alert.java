@@ -10,7 +10,7 @@ package com.argus.modelengine.domain.model;
  * <p>Only the engine creates it, when it deploys the rule ({@link DeployedModel#deploy}): a rule
  * never does. Used only on the evaluator thread; the engine reads it after each evaluation.
  */
-public final class Alert {
+public final class Alert implements ModelOutput {
 
   private Severity severity = Severity.INFO;
   private String message = "";
@@ -64,6 +64,22 @@ public final class Alert {
   /** Lowers the alert. The engine calls it before each evaluation. Allocation-free. */
   public void reset() {
     raised = false;
+  }
+
+  public void copyFrom(Alert other) {
+    this.severity = other.severity;
+    this.message = other.message;
+    this.raised = other.raised;
+  }
+
+  /**
+   * Whether the rule raised the alert in this evaluation; if not, nothing is published.
+   *
+   * @return {@code true} if raised
+   */
+  @Override
+  public boolean hasValue() {
+    return raised;
   }
 
   /** How serious an alert is: the values of the SBE contract's {@code Severity}. */

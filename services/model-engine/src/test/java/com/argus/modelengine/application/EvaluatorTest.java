@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.argus.modelengine.application.TestMarketData.SampleBestBidAsk;
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
@@ -19,6 +20,7 @@ import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.Model;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.configuration.AlertMode;
 import com.argus.modelengine.domain.model.configuration.AlertRuleConfiguration;
 import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
@@ -48,6 +50,10 @@ class EvaluatorTest {
           512,
           BackpressureStrategy.DROP_OLDEST,
           counters);
+  private final List<Long> publishedValues = new ArrayList<>();
+  private final List<String> publishedAlerts = new ArrayList<>();
+  private final RunnerCounters runnerCounters = new RunnerCounters();
+  private final PublisherService publisherService = new RecordingPublisherService();
   private long nextSequence = 1;
   private long nextId = 1;
 
@@ -79,6 +85,60 @@ class EvaluatorTest {
   }
 
   @Test
+  void publishesARaisedAlertOncePerEdge() throws Exception {
+    Evaluator evaluator = evaluator(deploy(new RecordingRule(), Map.of("trades", SAN)));
+
+    publishTrade(0);
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(publishedAlerts)
+        .as("EDGE publishes only when it becomes true")
+        .containsExactly("a trade");
+  }
+
+  @Test
+  void publishesTheValuesAnIndicatorSetsAfterEachEvaluation() throws Exception {
+    RecordingModel y = new RecordingModel(modelY);
+    y.publish = true;
+    Evaluator evaluator = evaluator(deploy(y, Map.of("trades", SAN, "quotes", SAN)));
+
+    publishTrade(0);
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(publishedValues)
+        .as("each output is published before it is reused")
+        .containsExactly(1L, 2L);
+    assertThat(runnerCounters.failedEvaluations()).isZero();
+  }
+
+  @Test
+  void publishesNothingWhenTheIndicatorHasNothing() throws Exception {
+    RecordingModel y = new RecordingModel(modelY);
+    Evaluator evaluator = evaluator(deploy(y, Map.of("trades", SAN, "quotes", SAN)));
+
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(publishedValues).isEmpty();
+  }
+
+  @Test
+  void aFailingModelPublishesNothing() throws Exception {
+    RecordingModel failing = new RecordingModel(modelY);
+    failing.publish = true;
+    failing.fail = true;
+    Evaluator evaluator = evaluator(deploy(failing, Map.of("trades", SAN, "quotes", SAN)));
+
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(publishedValues).isEmpty();
+    assertThat(runnerCounters.failedEvaluations()).isEqualTo(1);
+  }
+
+  @Test
   void runsTheModelOfAWindowThatFiresWithAllItsInputs() throws Exception {
     RecordingModel y = new RecordingModel(modelY);
     Evaluator evaluator = evaluator(deploy(y, Map.of("trades", SAN, "quotes", SAN)));
@@ -102,6 +162,29 @@ class EvaluatorTest {
 
     assertThat(y.fired).containsExactly("quotes", "trades");
     assertThat(y.quotesSeen).containsExactly(1, 1);
+  }
+
+  @Test
+  void deploymentsThatDeclareTheSameWindowShareIt(CapturedOutput output) throws Exception {
+    RecordingModel first = new RecordingModel(modelY);
+    RecordingModel second = new RecordingModel(modelY);
+    RecordingModel onBbv = new RecordingModel(modelY);
+    Evaluator evaluator =
+        evaluator(
+            deploy(first, Map.of("trades", SAN, "quotes", SAN)),
+            deploy(second, Map.of("trades", SAN, "quotes", SAN)),
+            deploy(onBbv, Map.of("trades", BBV, "quotes", BBV)));
+
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(output)
+        .as("one window per instrument, kind and definition")
+        .contains("Evaluating 3 deployed models, with 4 windows");
+    assertThat(first.fired).containsExactly("trades");
+    assertThat(second.fired).as("every model that declared it runs").containsExactly("trades");
+    assertThat(second.lastTradeIds).isEqualTo(first.lastTradeIds).containsExactly(1L);
+    assertThat(onBbv.fired).isEmpty();
   }
 
   @Test
@@ -152,7 +235,7 @@ class EvaluatorTest {
     evaluator.doWork();
 
     assertThat(output)
-        .contains("Model " + RecordingModel.class.getName() + " threw while evaluating")
+        .contains("Model recording threw while evaluating")
         .contains("(1 so far")
         .contains("deliberate failure")
         .doesNotContain("(2 so far");
@@ -172,8 +255,22 @@ class EvaluatorTest {
     publishTrade(0);
 
     assertThat(evaluator.doWork()).isEqualTo(2);
-    assertThat(counters.failedEvaluations()).isEqualTo(2);
+    assertThat(runnerCounters.failedEvaluations()).isEqualTo(2);
     assertThat(y.fired).hasSize(2);
+  }
+
+  @Test
+  void aFailingAlertRuleIsCountedAndPublishesNothing() throws Exception {
+    RecordingRule failing = new RecordingRule();
+    failing.fail = true;
+    Evaluator evaluator = evaluator(deploy(failing, Map.of("trades", SAN)));
+
+    publishTrade(0);
+    publishTrade(0);
+
+    assertThat(evaluator.doWork()).isEqualTo(2);
+    assertThat(runnerCounters.failedEvaluations()).isEqualTo(2);
+    assertThat(publishedAlerts).isEmpty();
   }
 
   @Test
@@ -185,9 +282,10 @@ class EvaluatorTest {
                 new Evaluator(
                     reader.newPoller(),
                     reader.ringOverflowMechanism(),
-                    counters,
                     1,
-                    List.of(onBbv)))
+                    List.of(onBbv),
+                    publisherService,
+                    runnerCounters))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("'quotes'");
   }
@@ -196,9 +294,10 @@ class EvaluatorTest {
     return new Evaluator(
         reader.newPoller(),
         reader.ringOverflowMechanism(),
-        counters,
         instruments.size(),
-        List.of(models));
+        List.of(models),
+        publisherService,
+        runnerCounters);
   }
 
   private DeployedModel deploy(Model model, Map<String, Instrument> bindings) {
@@ -215,6 +314,22 @@ class EvaluatorTest {
         new SampleBestBidAsk(instrumentId, nextSequence++, 21, 22, nextId++, 100, 1, 101, 2));
   }
 
+  /** Writes down what the evaluator hands it, as the publishers would receive it. */
+  private final class RecordingPublisherService extends PublisherService {
+
+    private RecordingPublisherService() {
+      super();
+    }
+
+    @Override
+    public void publish(ModelOutput modelOutput) {
+      switch (modelOutput) {
+        case IndicatorOutput values -> publishedValues.add(values.valueMantissa(0));
+        case Alert alert -> publishedAlerts.add(alert.message());
+      }
+    }
+  }
+
   /** Writes down what it saw at each evaluation. */
   private static final class RecordingModel extends Indicator {
 
@@ -222,6 +337,8 @@ class EvaluatorTest {
     final List<Long> lastTradeIds = new ArrayList<>();
     final List<Integer> quotesSeen = new ArrayList<>();
     boolean fail = false;
+    // Whether it publishes the last trade id as its first value
+    boolean publish = false;
     private final IndicatorConfiguration configuration;
 
     RecordingModel(IndicatorConfiguration configuration) {
@@ -234,18 +351,25 @@ class EvaluatorTest {
     }
 
     @Override
+    public String name() {
+      return "recording";
+    }
+
+    @Override
     protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       if (fail) {
         throw new IllegalStateException("deliberate failure");
       }
       fired.add(inputs.fired());
+      long lastTradeId = 0;
       if (inputs.fired().equals("trades")) {
         Trade[] trades = inputs.trades("trades").events();
-        lastTradeIds.add(trades[trades.length - 1].tradeId());
+        lastTradeId = trades[trades.length - 1].tradeId();
+        lastTradeIds.add(lastTradeId);
       }
       // Every model of these tests has a "quotes" input
       quotesSeen.add(inputs.bestBidAsks("quotes").events().length);
-      return null;
+      return publish ? output().set(0, lastTradeId) : null;
     }
   }
 
@@ -253,6 +377,7 @@ class EvaluatorTest {
   private static final class RecordingRule extends AlertRule {
 
     int evaluations = 0;
+    boolean fail = false;
     private final AlertRuleConfiguration configuration =
         AlertRuleConfiguration.builder()
             .input("trades", TRADE, WindowDefinition.sliding(1))
@@ -265,7 +390,15 @@ class EvaluatorTest {
     }
 
     @Override
+    public String name() {
+      return "recording-rule";
+    }
+
+    @Override
     protected Alert evaluate(ModelInputs inputs) {
+      if (fail) {
+        throw new IllegalStateException("deliberate failure");
+      }
       evaluations++;
       return alert().raise(Alert.Severity.INFO, "a trade");
     }

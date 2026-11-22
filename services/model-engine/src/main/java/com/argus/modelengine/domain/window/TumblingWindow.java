@@ -25,21 +25,19 @@ final class TumblingWindow<E extends MarketEvent> extends EventWindow<E> {
   /**
    * Creates a window with no slices.
    *
-   * @param name the name of the model's input it serves
    * @param eventType the kind of event it holds
-   * @param definition what the model declared: a tumbling window of a positive count
+   * @param definition what the models declared: a tumbling window of a positive count
    * @param arrays creates arrays of the event's own type, so a model can read them as such
    * @param factory creates the mutable copies
    * @param copier copies an event into one of them
    */
   TumblingWindow(
-      String name,
       MarketEventType eventType,
       WindowDefinition definition,
       IntFunction<E[]> arrays,
       Supplier<? extends E> factory,
       Copier<E> copier) {
-    super(name, eventType, definition, arrays, factory, copier);
+    super(eventType, definition, arrays, factory, copier);
     this.open = newArray(true);
     this.closed = newArray(true);
   }

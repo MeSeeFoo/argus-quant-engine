@@ -1,32 +1,35 @@
 package com.argus.modelengine.application;
 
-import com.argus.log.RateLimitedLog;
+import com.argus.modelengine.application.runner.ModelRunner;
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.marketdata.MarketEvent;
 import com.argus.modelengine.domain.marketdata.MarketEventType;
-import com.argus.modelengine.domain.model.AlertArming;
-import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedInput;
 import com.argus.modelengine.domain.model.DeployedModel;
-import com.argus.modelengine.domain.model.Indicator;
-import com.argus.modelengine.domain.model.Model;
+import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.MutableModelInputs;
 import com.argus.modelengine.domain.window.EventWindow;
 import com.argus.modelengine.domain.window.Window;
+import com.argus.modelengine.domain.window.WindowDefinition;
 import com.lmax.disruptor.EventPoller;
-import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.agrona.concurrent.Agent;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * The evaluator agent (ADR 0029): drains the Disruptor ring, appends each event to the windows of
- * its instrument and kind, and runs the model of every window that fires, with all its inputs.
+ * its instrument and kind, runs every model that declared a window that fires, with all its inputs,
+ * and hands what each one produces to the {@link PublisherService}.
  *
- * <p>The subscriptions are laid out at startup in one table, indexed by kind of event and then by
- * instrument id, so routing an event is two array lookups and a loop over the windows that want it.
- * A new kind of event needs a value of {@link MarketEventType} and its windows, not a new table.
+ * <p>The windows are laid out at startup in one table, indexed by kind of event and then by
+ * instrument id, each with the runners of the models that declared it. Deployments that declare the
+ * same window on the same instrument share it, so each event is copied once per distinct window.
+ * Routing an event is two array lookups and a loop over the windows of its cell. A new kind of
+ * event needs a value of {@link MarketEventType} and its windows, not a new table.
  *
  * <p>Runs on its own thread; the windows and the models are used only here, so they need no locks.
  * Allocation-free in steady state.
@@ -34,50 +37,47 @@ import org.slf4j.LoggerFactory;
 public final class Evaluator implements Agent {
 
   private static final Logger LOG = LoggerFactory.getLogger(Evaluator.class);
-  // A broken model may throw on every event: the counters count them, the log samples them
-  private static final Duration FAILURE_LOG_INTERVAL = Duration.ofSeconds(10);
-  // Shared by every cell that nobody subscribes to: cells are replaced, never written to
-  private static final Subscription<?>[] NO_SUBSCRIPTIONS = new Subscription<?>[0];
+  // Shared by every cell that no model reads: cells are replaced, never written to
+  private static final WindowSubscription<?>[] NO_WINDOWS = new WindowSubscription<?>[0];
 
   /** Events handled per duty cycle at most, so a burst never holds the thread for too long. */
   static final int BATCH_LIMIT = 256;
 
   private final EventPoller<MarketDataSlot> poller;
   private final RingOverflowMechanism ringOverflowMechanism;
-  // [event type index][instrument id]: the windows that take those events
-  private final Subscription<?>[][][] subscriptions;
-  private final MarketDataCounters counters;
+  // [event type index][instrument id]: the windows that take those events, with their runners
+  private final WindowSubscription<?>[][][] windows;
+  private final PublisherService publisherService;
   // Created once: a method reference made at each poll would allocate
-  private final EventPoller.Handler<MarketDataSlot> handler = this::onEvent;
+  private final EventPoller.Handler<MarketDataSlot> eventHandler = this::onEventHandler;
 
   private int handled = 0;
 
   /**
-   * Creates the windows of every deployed model, one per input, and subscribes each to its
-   * instrument and kind of event. Startup only.
+   * Creates the windows the deployed models declare, one per distinct window and instrument, and
+   * the runner of every deployed model. Startup only.
    *
    * @param poller drains the ring the reader publishes to; created once, gating the ring
    * @param ringOverflowMechanism what the ring does when full, which may ask the evaluator to skip
    *     its backlog
-   * @param counters where failed evaluations are counted
    * @param instruments how many instruments the engine handles, which number them from 0
    * @param models every deployed model the engine runs
+   * @param publisherService where what the models produce is published
+   * @param runnerCounters where the runners count failed evaluations
    * @throws IllegalArgumentException if a model reads an instrument outside that range
    */
   public Evaluator(
       EventPoller<MarketDataSlot> poller,
       RingOverflowMechanism ringOverflowMechanism,
-      MarketDataCounters counters,
       int instruments,
-      List<DeployedModel> models) {
+      List<DeployedModel> models,
+      PublisherService publisherService,
+      RunnerCounters runnerCounters) {
     this.poller = poller;
     this.ringOverflowMechanism = ringOverflowMechanism;
-    this.counters = counters;
-    this.subscriptions = subscribeToDeployedModels(models, instruments);
-    LOG.info(
-        "Evaluating {} deployed models, with {} windows",
-        models.size(),
-        models.stream().mapToInt(model -> model.inputs().size()).sum());
+    this.publisherService = publisherService;
+    this.windows = windowsOfDeployedModels(models, instruments, runnerCounters);
+    LOG.info("Evaluating {} deployed models, with {} windows", models.size(), windowCount(windows));
   }
 
   /**
@@ -93,7 +93,7 @@ public final class Evaluator implements Agent {
     // Between two polls this thread reads no slot, so it can move its own sequence safely
     ringOverflowMechanism.skipIfRequested(poller.getSequence());
     ringOverflowMechanism.logLosses();
-    poller.poll(handler);
+    poller.poll(eventHandler);
     return handled;
   }
 
@@ -103,20 +103,33 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * Handles one slot of the ring: appends its event to every window subscribed to its instrument
-   * and kind, and runs the model of each one that fires. Evaluator thread. Allocation-free.
+   * Handles one slot of the ring: appends its event to every window of its instrument and kind and,
+   * for each one that fires, updates the inputs of the models that declared it and runs them, in
+   * the order they were deployed, publishing what each one produces before running the next.
+   * Evaluator thread. Allocation-free.
    *
    * @param slot the slot, valid only during this call
    * @param sequence its position in the ring
    * @param endOfBatch whether it is the last published one
    * @return {@code true} to go on with the next slot, {@code false} once the batch limit is reached
    */
-  private boolean onEvent(MarketDataSlot slot, long sequence, boolean endOfBatch) {
+  private boolean onEventHandler(MarketDataSlot slot, long sequence, boolean endOfBatch) {
     MarketEvent event = slot.event();
-    for (Subscription<?> subscription : subscriptions[slot.kind().index()][event.instrumentId()]) {
-      if (subscription.append(event)) {
-        subscription.deployment().inputs().fired(subscription.input());
-        run(subscription.deployment());
+    for (WindowSubscription<?> subscription : windows[slot.kind().index()][event.instrumentId()]) {
+      Window<?> fired = subscription.append(event);
+      if (fired != null) {
+        List<ModelRunner<?>> runners = subscription.runners();
+        // By index: a for-each would allocate an iterator
+        for (int i = 0; i < runners.size(); i++) {
+          ModelRunner<?> runner = runners.get(i);
+          runner.update(fired);
+          // Never throws: the runner counts and logs a failing model itself, and returns null
+          ModelOutput output = runner.evaluate();
+          // Published before the next runner: each output is reused at its next evaluation
+          if (output != null && output.hasValue()) {
+            publisherService.publish(output);
+          }
+        }
       }
     }
     handled++;
@@ -124,265 +137,152 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * Runs a deployed model with all its inputs. A model that throws is counted and logged, at most
-   * once per interval for each deployment, and the evaluator goes on: the event is not handled
-   * again, so one failing model cannot stop the others.
-   *
-   * @param deployment the deployment whose window fired, with the one that fired recorded
-   */
-  private void run(Deployment deployment) {
-    try {
-      deployment.evaluate();
-    } catch (RuntimeException failure) {
-      counters.countFailedEvaluation();
-      deployment.failed(failure);
-    }
-  }
-
-  /**
-   * Builds the table of subscriptions: for every deployed model, a window per input and the inputs
-   * the model reads, each window subscribed to the cell of its instrument and kind of event. Cells
-   * keep the order the models were deployed in. Startup only.
+   * Builds the table of windows: for every input of every deployed model, the window its cell
+   * already has with the same definition, or a new one at the end of the cell. Then the model's
+   * runner, with the views of its windows, joins the runners of each. Cells and runners keep the
+   * order the models were deployed in. Startup only.
    *
    * @param deployedModels every deployed model
    * @param instruments how many instruments the engine handles
+   * @param runnerCounters where failed evaluations are counted
    * @return the table, indexed by kind of event and then by instrument id
    * @throws IllegalArgumentException if an input reads an instrument the engine does not handle
    */
-  private static Subscription<?>[][][] subscribeToDeployedModels(
-      List<DeployedModel> deployedModels, int instruments) {
-    Subscription<?>[][][] table = emptyTable(instruments);
+  private static WindowSubscription<?>[][][] windowsOfDeployedModels(
+      List<DeployedModel> deployedModels, int instruments, RunnerCounters runnerCounters) {
+    WindowSubscription<?>[][][] table = emptyTable(instruments);
     for (DeployedModel deployed : deployedModels) {
-      List<DeployedInput> deployedInputs = deployed.inputs();
-      EventWindow<?>[] windows = windowsOf(deployedInputs, instruments);
-      Deployment deployment = Deployment.of(deployed, new MutableModelInputs(viewsOf(windows)));
-      for (int i = 0; i < deployedInputs.size(); i++) {
-        int type = deployedInputs.get(i).eventType().index();
-        int id = deployedInputs.get(i).instrumentId();
-        table[type][id] =
-            withSubscription(table[type][id], Subscription.of(windows[i], deployment, i));
+      List<DeployedInput> inputs = deployed.inputs();
+      WindowSubscription<?>[] used = new WindowSubscription<?>[inputs.size()];
+      String[] names = new String[inputs.size()];
+      Window<?>[] views = new Window<?>[inputs.size()];
+      for (int i = 0; i < inputs.size(); i++) {
+        DeployedInput input = inputs.get(i);
+        if (input.instrumentId() >= instruments) {
+          throw new IllegalArgumentException(
+              "input '" + input.name() + "' reads an instrument the engine does not handle");
+        }
+        int type = input.eventType().index();
+        int id = input.instrumentId();
+        WindowDefinition definition = input.definition().window();
+        WindowSubscription<?> existing = find(table[type][id], definition);
+        if (existing == null) {
+          used[i] = WindowSubscription.of(EventWindow.of(input.eventType(), definition));
+          table[type][id] = withWindow(table[type][id], used[i]);
+        } else {
+          used[i] = existing;
+        }
+        names[i] = input.name();
+        views[i] = used[i].window().view();
+      }
+      ModelRunner<?> runner =
+          ModelRunner.of(deployed, new MutableModelInputs(names, views), runnerCounters);
+      // Once per window: a deployment never declares the same window twice (DeployedModel)
+      for (WindowSubscription<?> subscription : used) {
+        subscription.runners().add(runner);
       }
     }
     return table;
   }
 
   /**
-   * Creates the table of subscriptions with no subscription in any cell. Startup only.
+   * Creates the table of windows with no window in any cell. Startup only.
    *
    * @param instruments how many instruments the engine handles
    * @return the table, indexed by kind of event and then by instrument id
    */
-  private static Subscription<?>[][][] emptyTable(int instruments) {
-    Subscription<?>[][][] table = new Subscription<?>[MarketEventType.COUNT][instruments][];
-    for (Subscription<?>[][] byInstrument : table) {
-      Arrays.fill(byInstrument, NO_SUBSCRIPTIONS);
+  private static WindowSubscription<?>[][][] emptyTable(int instruments) {
+    WindowSubscription<?>[][][] table =
+        new WindowSubscription<?>[MarketEventType.COUNT][instruments][];
+    for (WindowSubscription<?>[][] byInstrument : table) {
+      Arrays.fill(byInstrument, NO_WINDOWS);
     }
     return table;
   }
 
   /**
-   * Creates the window of each input, in input order. Startup only.
+   * The window of a cell with a definition, if a deployment already declared it. A linear scan:
+   * startup only, over the few windows of one instrument and kind.
    *
-   * @param inputs a deployed model's inputs
-   * @param instruments how many instruments the engine handles
-   * @return their windows
-   * @throws IllegalArgumentException if an input reads an instrument the engine does not handle
+   * @param cell the windows of one instrument and kind of event
+   * @param definition the window a deployment declares
+   * @return the window with that definition, or {@code null} if the cell has none
    */
-  private static EventWindow<?>[] windowsOf(List<DeployedInput> inputs, int instruments) {
-    EventWindow<?>[] windows = new EventWindow<?>[inputs.size()];
-    for (int i = 0; i < inputs.size(); i++) {
-      DeployedInput input = inputs.get(i);
-      if (input.instrumentId() >= instruments) {
-        throw new IllegalArgumentException(
-            "input '" + input.name() + "' reads an instrument the engine does not handle");
+  private static @Nullable WindowSubscription<?> find(
+      WindowSubscription<?>[] cell, WindowDefinition definition) {
+    for (WindowSubscription<?> subscription : cell) {
+      if (subscription.window().definition().equals(definition)) {
+        return subscription;
       }
-      windows[i] = EventWindow.of(input.name(), input.eventType(), input.definition().window());
     }
-    return windows;
+    return null;
   }
 
   /**
-   * The read-only view of each window, what the model receives. Startup only.
+   * A cell with one more window at its end. The cell given is left as it is: the copy replaces it
+   * in the table. Startup only, where copying a few entries costs nothing.
    *
-   * @param windows a deployed model's windows
-   * @return their views, in the same order
+   * @param cell the windows of one instrument and kind of event
+   * @param subscription the window to add
+   * @return a new cell, with the same windows followed by the new one
    */
-  private static Window<?>[] viewsOf(EventWindow<?>[] windows) {
-    Window<?>[] views = new Window<?>[windows.length];
-    for (int i = 0; i < windows.length; i++) {
-      views[i] = windows[i].view();
-    }
-    return views;
-  }
-
-  /**
-   * A cell with one more subscription at its end. The cell given is left as it is: the copy
-   * replaces it in the table. Startup only, where copying a few entries costs nothing.
-   *
-   * @param cell the subscriptions of one instrument and kind of event
-   * @param subscription the subscription to add
-   * @return a new cell, with the same subscriptions followed by the new one
-   */
-  private static Subscription<?>[] withSubscription(
-      Subscription<?>[] cell, Subscription<?> subscription) {
-    Subscription<?>[] grown = Arrays.copyOf(cell, cell.length + 1);
+  private static WindowSubscription<?>[] withWindow(
+      WindowSubscription<?>[] cell, WindowSubscription<?> subscription) {
+    WindowSubscription<?>[] grown = Arrays.copyOf(cell, cell.length + 1);
     grown[cell.length] = subscription;
     return grown;
   }
 
   /**
-   * One deployed model as the evaluator runs it: the inputs it reads, the outputs the engine
-   * allocated for it, and its failures. Each kind of model has its own subclass, holding only what
-   * that kind needs. Each deployment logs its own failures, so one that keeps throwing never hides
-   * another's. Evaluator thread only.
-   */
-  private abstract static sealed class Deployment permits IndicatorDeployment, AlertRuleDeployment {
-
-    final MutableModelInputs inputs;
-    private final RateLimitedLog failureLog = new RateLimitedLog(LOG, FAILURE_LOG_INTERVAL);
-    // Built once, so logging a failure builds no message
-    private final String failureMessage;
-    private long failures = 0;
-
-    /**
-     * Creates the deployment of a model with its inputs. Startup only.
-     *
-     * @param model the model, named in the failure log
-     * @param inputs its inputs, one per window
-     */
-    Deployment(Model model, MutableModelInputs inputs) {
-      this.inputs = inputs;
-      // The model's class until deployments have an id (#112)
-      this.failureMessage = "Model " + model.getClass().getName() + " threw while evaluating";
-    }
-
-    /**
-     * Creates the deployment of either kind of model. Startup only.
-     *
-     * @param deployed the deployed model, which already holds its outputs
-     * @param inputs its inputs, one per window
-     * @return the deployment
-     */
-    static Deployment of(DeployedModel deployed, MutableModelInputs inputs) {
-      return switch (deployed.model()) {
-        case Indicator indicator -> new IndicatorDeployment(indicator, inputs);
-        case AlertRule rule -> new AlertRuleDeployment(rule, inputs);
-      };
-    }
-
-    /**
-     * The inputs the model reads.
-     *
-     * @return its inputs
-     */
-    MutableModelInputs inputs() {
-      return inputs;
-    }
-
-    /**
-     * Evaluates the model with its inputs. Evaluator thread. Allocation-free. What the model
-     * produces is handed to the outbound port once #112 adds it.
-     */
-    abstract void evaluate();
-
-    /**
-     * Counts a failed evaluation, and logs it at most once per interval.
-     *
-     * @param failure what the model threw
-     */
-    void failed(RuntimeException failure) {
-      failures++;
-      failureLog.error(failureMessage, failures, failure);
-    }
-  }
-
-  /** A deployed {@link Indicator}. */
-  private static final class IndicatorDeployment extends Deployment {
-
-    private final Indicator indicator;
-
-    /**
-     * Creates the deployment. Startup only.
-     *
-     * @param indicator the indicator, which holds the values the engine allocated for it
-     * @param inputs its inputs
-     */
-    IndicatorDeployment(Indicator indicator, MutableModelInputs inputs) {
-      super(indicator, inputs);
-      this.indicator = indicator;
-    }
-
-    @Override
-    void evaluate() {
-      // Resets the values first, so the indicator only sets what it has this time
-      indicator.run(inputs);
-    }
-  }
-
-  /**
-   * A deployed {@link AlertRule}, with whether its alert is armed: the engine, not the rule, keeps
-   * that state.
-   */
-  private static final class AlertRuleDeployment extends Deployment {
-
-    private final AlertRule rule;
-    private final AlertArming arming;
-
-    /**
-     * Creates the deployment, armed. Startup only.
-     *
-     * @param rule the rule, which holds the alert the engine allocated for it
-     * @param inputs its inputs
-     */
-    AlertRuleDeployment(AlertRule rule, MutableModelInputs inputs) {
-      super(rule, inputs);
-      this.rule = rule;
-      this.arming = new AlertArming(rule.modelConfiguration().mode());
-    }
-
-    @Override
-    void evaluate() {
-      arming.evaluate(rule, inputs);
-    }
-  }
-
-  /**
-   * A window of one deployment input, subscribed to the events of its instrument and kind: what the
-   * evaluator appends to, and which deployment to run when it fires. Generic, so one table holds
-   * every kind of event.
+   * How many windows the table holds, for the log. Startup only.
    *
-   * @param window the input's window
-   * @param deployment the deployment, run when the window fires
-   * @param input the window's position among the deployment's inputs
+   * @param table the table of windows
+   * @return the number of distinct windows
+   */
+  private static int windowCount(WindowSubscription<?>[][][] table) {
+    int count = 0;
+    for (WindowSubscription<?>[][] byInstrument : table) {
+      for (WindowSubscription<?>[] cell : byInstrument) {
+        count += cell.length;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * A window of one instrument and kind of event, with the runners of the models that declared it:
+   * what the evaluator appends to, and which models to run when it fires. Generic, so one table
+   * holds every kind of event.
+   *
+   * @param window the window
+   * @param runners the runners of the deployments that declared it, in the order they were
+   *     deployed. Mutable only while the table is built: nothing else holds the list
    * @param <E> the kind of event the window takes
    */
-  private record Subscription<E extends MarketEvent>(
-      EventWindow<E> window, Deployment deployment, int input) {
+  private record WindowSubscription<E extends MarketEvent>(
+      EventWindow<E> window, List<ModelRunner<?>> runners) {
 
     /**
-     * Creates the subscription of a window whose kind of event is only known at runtime. Startup
-     * only.
+     * Creates the subscription of a new window, with no runner yet, for a window whose kind of
+     * event is only known at runtime. Startup only.
      *
      * @param window the window
-     * @param deployment the deployment
-     * @param input the window's position among its inputs
      * @param <E> the kind of event the window takes
      * @return the subscription
      */
-    static <E extends MarketEvent> Subscription<E> of(
-        EventWindow<E> window, Deployment deployment, int input) {
-      return new Subscription<>(window, deployment, input);
+    static <E extends MarketEvent> WindowSubscription<E> of(EventWindow<E> window) {
+      return new WindowSubscription<>(window, new ArrayList<>());
     }
 
     /**
      * Appends an event to the window. Allocation-free.
      *
      * @param event an event of the window's kind, valid only during this call
-     * @return {@code true} if the window fires
+     * @return the window's view if it fires, {@code null} otherwise
      */
     @SuppressWarnings("unchecked") // The table is indexed by the window's own kind of event
-    boolean append(MarketEvent event) {
-      return window.append((E) event) != null;
+    @Nullable Window<E> append(MarketEvent event) {
+      return window.append((E) event);
     }
   }
 }

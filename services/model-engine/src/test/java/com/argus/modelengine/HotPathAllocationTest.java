@@ -14,6 +14,8 @@ import com.argus.modelengine.application.Evaluator;
 import com.argus.modelengine.application.MarketDataCounters;
 import com.argus.modelengine.application.MarketDataEventChecker;
 import com.argus.modelengine.application.MarketDataService;
+import com.argus.modelengine.application.PublisherService;
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
@@ -24,6 +26,7 @@ import com.argus.modelengine.domain.model.DeployedModel;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import io.aeron.Aeron;
@@ -66,6 +69,7 @@ class HotPathAllocationTest {
   private final Instruments instruments =
       new Instruments(List.of(Instrument.parse("BINANCE:BTCUSDT")));
   private final MarketDataCounters counters = new MarketDataCounters();
+  private final RunnerCounters runnerCounters = new RunnerCounters();
   private final SummingModel model = new SummingModel();
   private final MessageHeaderEncoder header = new MessageHeaderEncoder();
   private final UnsafeBuffer tradeBuffer = new UnsafeBuffer(new byte[128]);
@@ -76,6 +80,7 @@ class HotPathAllocationTest {
   private int bestBidAskLength = 0;
   private long nextSequence = 1;
   private long nextId = 1;
+  private long published = 0;
 
   private MediaDriver driver;
   private Aeron aeron;
@@ -119,9 +124,10 @@ class HotPathAllocationTest {
         new Evaluator(
             service.newPoller(),
             service.ringOverflowMechanism(),
-            counters,
             instruments.size(),
-            List.of(deployed));
+            List.of(deployed),
+            new CountingPublisherService(),
+            runnerCounters);
     encodeTheFixedFields();
   }
 
@@ -140,13 +146,14 @@ class HotPathAllocationTest {
     long allocated = threads.getCurrentThreadAllocatedBytes() - before;
 
     assertThat(model.evaluations).as("the model ran").isGreaterThan(MESSAGES);
+    assertThat(published).as("its values were published").isEqualTo(model.evaluations);
     assertThat(model.sum).isNotZero();
     assertThat(counters.missedMessages()).as("no gap: nothing was logged").isZero();
     assertThat(counters.duplicateTrades() + counters.duplicateBestBidAsks()).isZero();
     assertThat(counters.droppedEvents() + counters.skippedEvents())
         .as("the ring never filled")
         .isZero();
-    assertThat(counters.failedEvaluations()).isZero();
+    assertThat(runnerCounters.failedEvaluations()).isZero();
     assertThat(allocated).isLessThan(TOLERATED_BYTES);
   }
 
@@ -219,6 +226,19 @@ class HotPathAllocationTest {
     offer(bestBidAskBuffer, bestBidAskLength);
   }
 
+  /** The publisher service of the test: counts the outputs the evaluator hands it. */
+  private final class CountingPublisherService extends PublisherService {
+
+    private CountingPublisherService() {
+      super();
+    }
+
+    @Override
+    public void publish(ModelOutput modelOutput) {
+      published++;
+    }
+  }
+
   private void offer(UnsafeBuffer buffer, int length) {
     long deadline = System.nanoTime() + DEADLINE_NANOS;
     while (publication.offer(buffer, 0, length) < 0) {
@@ -245,6 +265,11 @@ class HotPathAllocationTest {
     @Override
     public IndicatorConfiguration modelConfiguration() {
       return configuration;
+    }
+
+    @Override
+    public String name() {
+      return "summing";
     }
 
     @Override

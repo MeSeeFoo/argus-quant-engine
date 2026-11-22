@@ -19,14 +19,29 @@ import java.util.Map;
 public record DeployedModel(Model model, List<DeployedInput> inputs) {
 
   /**
-   * Copies the inputs, so the record stays immutable.
+   * Copies the inputs, so the record stays immutable, and checks them.
    *
-   * @throws IllegalArgumentException if there are no inputs
+   * @throws IllegalArgumentException if there are no inputs, or two of them read the same window:
+   *     the same kind of event of the same instrument, in the same window. The engine runs both on
+   *     one window, so the model could not tell which of the two fired
    */
   public DeployedModel {
     inputs = List.copyOf(inputs);
     if (inputs.isEmpty()) {
       throw new IllegalArgumentException("a deployed model needs at least one input");
+    }
+    for (int i = 0; i < inputs.size(); i++) {
+      for (int j = i + 1; j < inputs.size(); j++) {
+        if (readTheSameWindow(inputs.get(i), inputs.get(j))) {
+          throw new IllegalArgumentException(
+              "inputs '"
+                  + inputs.get(i).name()
+                  + "' and '"
+                  + inputs.get(j).name()
+                  + "' read the same window of "
+                  + inputs.get(i).instrument());
+        }
+      }
     }
   }
 
@@ -40,7 +55,7 @@ public record DeployedModel(Model model, List<DeployedInput> inputs) {
    * @param engineInstruments the instruments the engine handles, which number them
    * @return the deployed model
    * @throws IllegalArgumentException if an input has no instrument, a name is not an input of the
-   *     model, or an instrument is not one the engine handles
+   *     model, an instrument is not one the engine handles, or two inputs read the same window
    * @throws IllegalStateException if the model object is already deployed
    */
   public static DeployedModel deploy(
@@ -73,5 +88,18 @@ public record DeployedModel(Model model, List<DeployedInput> inputs) {
       case AlertRule rule -> rule.bind(new Alert());
     }
     return new DeployedModel(model, deployed);
+  }
+
+  /**
+   * Whether two inputs read the same window: same kind of event, instrument and window.
+   *
+   * @param one an input
+   * @param other another input
+   * @return {@code true} if the engine would run both on one window
+   */
+  private static boolean readTheSameWindow(DeployedInput one, DeployedInput other) {
+    return one.eventType() == other.eventType()
+        && one.instrumentId() == other.instrumentId()
+        && one.definition().window().equals(other.definition().window());
   }
 }

@@ -56,6 +56,21 @@ public final class RateLimitedLog {
   }
 
   /**
+   * Logs a failure as an error, with its exception, unless a line was logged in the last interval.
+   *
+   * @param what what failed, in a few words
+   * @param failure the failure
+   * @return whether it was logged
+   */
+  public boolean error(String what, Throwable failure) {
+    if (!due()) {
+      return false;
+    }
+    logger.error("{} (at most one line every {})", what, interval, failure);
+    return true;
+  }
+
+  /**
    * Logs a problem as a warning, unless a line was logged in the last interval.
    *
    * @param what what happened, in a few words

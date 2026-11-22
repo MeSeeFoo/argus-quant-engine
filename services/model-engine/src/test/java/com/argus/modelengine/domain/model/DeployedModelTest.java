@@ -156,6 +156,34 @@ class DeployedModelTest {
   }
 
   @Test
+  void twoInputsCannotReadTheSameWindow() {
+    InputDefinition last = new InputDefinition("last", TRADE, WindowDefinition.sliding(5));
+    InputDefinition recent = new InputDefinition("recent", TRADE, WindowDefinition.sliding(5));
+    List<DeployedInput> sameWindow =
+        List.of(new DeployedInput(last, SAN, 0), new DeployedInput(recent, SAN, 0));
+
+    assertThatThrownBy(() -> new DeployedModel(new ModelY(), sameWindow))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("'last' and 'recent' read the same window of EUREX:SAN");
+  }
+
+  @Test
+  void twoInputsMayReadTheSameEventsInOtherWindowsOrOfOtherInstruments() {
+    InputDefinition last = new InputDefinition("last", TRADE, WindowDefinition.sliding(5));
+    InputDefinition slices = new InputDefinition("slices", TRADE, WindowDefinition.tumbling(5));
+
+    DeployedModel deployed =
+        new DeployedModel(
+            new ModelY(),
+            List.of(
+                new DeployedInput(last, SAN, 0),
+                new DeployedInput(slices, SAN, 0),
+                new DeployedInput(last, BBV, 1)));
+
+    assertThat(deployed.inputs()).hasSize(3);
+  }
+
+  @Test
   void aDeployedInputNeedsAValidInstrumentId() {
     InputDefinition definition = new InputDefinition("trades", TRADE, WindowDefinition.sliding(1));
 
@@ -177,6 +205,11 @@ class DeployedModelTest {
     }
 
     @Override
+    public String name() {
+      return "model-y";
+    }
+
+    @Override
     protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       // Never evaluated here: these tests only deploy it
       return null;
@@ -192,6 +225,11 @@ class DeployedModelTest {
           .input("trades", TRADE, WindowDefinition.sliding(1))
           .alert("big_trade", "A trade above the limit", AlertMode.EDGE)
           .build();
+    }
+
+    @Override
+    public String name() {
+      return "rule";
     }
 
     @Override

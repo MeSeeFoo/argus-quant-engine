@@ -4,6 +4,7 @@ import static com.argus.modelengine.application.TestMarketData.trade;
 import static com.argus.modelengine.domain.marketdata.MarketEventType.TRADE;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
@@ -122,7 +123,12 @@ class BackpressureTest {
   private Evaluator evaluator(MarketDataService reader) {
     DeployedModel deployed = DeployedModel.deploy(model, Map.of("trades", SAN), instruments);
     return new Evaluator(
-        reader.newPoller(), reader.ringOverflowMechanism(), counters, 1, List.of(deployed));
+        reader.newPoller(),
+        reader.ringOverflowMechanism(),
+        1,
+        List.of(deployed),
+        new PublisherService(new PublisherCounters()),
+        new RunnerCounters());
   }
 
   private void publishTrades(MarketDataService reader, int count) {
@@ -145,6 +151,11 @@ class BackpressureTest {
     @Override
     public IndicatorConfiguration modelConfiguration() {
       return configuration;
+    }
+
+    @Override
+    public String name() {
+      return "trade-id";
     }
 
     @Override

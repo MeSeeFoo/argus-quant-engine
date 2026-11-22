@@ -1,10 +1,8 @@
 package com.argus.modelengine.config;
 
 import com.argus.agent.AgentLifecycle;
-import com.argus.modelengine.application.Evaluator;
-import com.argus.modelengine.application.MarketDataCounters;
-import com.argus.modelengine.application.MarketDataEventChecker;
-import com.argus.modelengine.application.MarketDataService;
+import com.argus.modelengine.application.*;
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
@@ -59,8 +57,8 @@ class ModelEngineConfiguration {
   }
 
   /**
-   * Everything the engine's application counts, written by the reader and the evaluator, and read
-   * by the metrics.
+   * Everything the engine counts about the market data it reads, written by the reader and the
+   * evaluator, and read by the metrics.
    *
    * @return the counters
    */
@@ -87,24 +85,50 @@ class ModelEngineConfiguration {
   }
 
   /**
+   * Everything the runners count about evaluating the models, read by the metrics.
+   *
+   * @return the counters
+   */
+  @Bean
+  RunnerCounters runnerCounters() {
+    return new RunnerCounters();
+  }
+
+  /**
+   * Where the evaluator publishes what the deployments produce. No publisher yet: the Aeron and
+   * Kafka ones arrive with #113 and #114.
+   *
+   * @return the service
+   */
+  @Bean
+  PublisherService publisherService() {
+    return new PublisherService();
+  }
+
+  /**
    * The evaluator agent, on its own thread from start to shut down. It runs no deployment yet: they
    * arrive from configuration with #112.
    *
    * @param instruments the engine's instruments
    * @param marketDataService the ring to drain
-   * @param counters where failed evaluations are counted
+   * @param publisherService where what the deployments produce is published
+   * @param runnerCounters where failed evaluations are counted
    * @return the agent's lifecycle, started by Spring
    */
   @Bean
   AgentLifecycle evaluatorAgent(
-      Instruments instruments, MarketDataService marketDataService, MarketDataCounters counters) {
+      Instruments instruments,
+      MarketDataService marketDataService,
+      PublisherService publisherService,
+      RunnerCounters runnerCounters) {
     return new AgentLifecycle(
         new Evaluator(
             marketDataService.newPoller(),
             marketDataService.ringOverflowMechanism(),
-            counters,
             instruments.size(),
-            List.of()),
+            List.of(),
+            publisherService,
+            runnerCounters),
         new BackoffIdleStrategy());
   }
 }

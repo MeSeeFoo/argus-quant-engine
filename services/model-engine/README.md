@@ -15,10 +15,11 @@ com.argus.modelengine
 │   ├── marketdata           MarketEvent, Trade, BestBidAsk (read-only views), MutableTrade, MutableBestBidAsk (their reused objects), AggressorSide, MarketEventType
 │   ├── feed                 Deduplicator, SequenceGapDetector: the reader's checks, which decide and leave the counting to the application
 │   ├── window               EventWindow (SlidingWindow, TumblingWindow), Window (the view models read), WindowDefinition
-│   └── model                ModelConfiguration and its InputDefinitions (what a model declares), Model, ModelInputs (what it reads) and MutableModelInputs, DeployedModel and DeployedInput (a model bound to instruments)
-├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), MarketDataCounters (what the metrics read)
+│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), AlertArming, configuration (ModelConfiguration and its InputDefinitions and OutputDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, DeployedModel and DeployedInput (a model bound to instruments)
+├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), PublisherService (where the outputs are published, owner of the publishers), MarketDataCounters (what the metrics read)
+│   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
-│   └── port.out             Where data leaves (empty so far)
+│   └── port.out             IndicatorPublisher, AlertPublisher (where outputs leave)
 ├── adapter
 │   ├── in.aeron             AeronMarketDataSource (decodes the gateway's SBE stream, and its reader agent), AeronInputConfiguration and AeronInputProperties (the subscription)
 │   │   └── decoder          DecodedTrade, DecodedBestBidAsk: read-only views over the SBE decoders
@@ -62,7 +63,7 @@ The ring creates each slot once and only overwrites it, so a slot cannot change 
 
 #### Backpressure
 
-When the evaluator falls behind, the ring fills, and the engine has to lose data: the ring is its only buffer, so `ring-size` is the setting that matters. [`BackpressureStrategy`](src/main/java/com/argus/modelengine/application/BackpressureStrategy.java), set with `argus.model-engine.backpressure`, says what is lost, and [`RingOverflowMechanism`](src/main/java/com/argus/modelengine/application/RingOverflowMechanism.java) applies it and counts the losses in [`MarketDataCounters`](src/main/java/com/argus/modelengine/application/MarketDataCounters.java), with the evaluator's failed evaluations. Both strategies allocate nothing.
+When the evaluator falls behind, the ring fills, and the engine has to lose data: the ring is its only buffer, so `ring-size` is the setting that matters. [`BackpressureStrategy`](src/main/java/com/argus/modelengine/application/BackpressureStrategy.java), set with `argus.model-engine.backpressure`, says what is lost, and [`RingOverflowMechanism`](src/main/java/com/argus/modelengine/application/RingOverflowMechanism.java) applies it and counts the losses in [`MarketDataCounters`](src/main/java/com/argus/modelengine/application/MarketDataCounters.java). Both strategies allocate nothing.
 
 - **`drop-newest`.** The event that does not fit is dropped and counted; the ring keeps what it holds. Simple and entirely on the reader's side, but while the overload lasts the evaluator works on older data and the fresh data is thrown away.
 - **`drop-oldest`** (the default). The reader cannot overwrite the oldest slots: the evaluator has not read them and may be reading one right now. So the reader drops the event that does not fit, counts it and raises a flag. At the start of its next duty cycle the evaluator moves its sequence to the ring's cursor, skipping the whole backlog without evaluating it, and counts it. That is safe because the evaluator does it on its own thread, between two polls. The ring is empty again and fresh data flows at once; only the few newest events that arrive before the evaluator reacts are lost.
@@ -73,9 +74,99 @@ A drop breaks the windows it falls into: a tumbling window of 100 then spans eve
 
 An agent that drains the ring through the Disruptor's `EventPoller`, so Spring starts it like any other agent. The windows and the models are used only on this thread, so they need no locks.
 
-For each event it polls, the evaluator appends it to every window of the event's instrument and kind. [`EventWindow.append`](src/main/java/com/argus/modelengine/domain/window/EventWindow.java) returns the window's view when it fires, and `null` otherwise; the evaluator then runs the window's model with all its inputs.
+For each event it polls, the evaluator appends it to every window of the event's instrument and kind. [`EventWindow.append`](src/main/java/com/argus/modelengine/domain/window/EventWindow.java) returns the window's view when it fires, and `null` otherwise. When it fires, the evaluator takes the runners of the models that declared that window and, for each one, updates its inputs with the view (`ModelRunner.update`: the inputs find which of them it is), runs the model, and hands what it produced to the [`PublisherService`](src/main/java/com/argus/modelengine/application/PublisherService.java), which owns the publishers.
 
-At startup the [`Evaluator`](src/main/java/com/argus/modelengine/application/Evaluator.java) takes the deployed models: each a `DeployedModel`, the model and its inputs joined with the instruments the deployment chose. For each one it creates a window per input and one `MutableModelInputs` with their views, and subscribes each window to its instrument and kind of event. The subscriptions live in one table, indexed by `MarketEventType.index()` and then by instrument id, so routing an event is two array lookups, and a new kind of event needs no new table. Two deployments of the same model have windows and inputs of their own.
+At startup the [`Evaluator`](src/main/java/com/argus/modelengine/application/Evaluator.java) takes the deployed models: each a `DeployedModel`, the model and its inputs joined with the instruments the deployment chose. The windows live in one table, indexed by `MarketEventType.index()` and then by instrument id, so routing an event is two array lookups, and a new kind of event needs no new table. Each cell holds its windows, each with the list of runners of the models that declared it. For each input of each deployment, the evaluator looks in its cell for a window with the same `WindowDefinition`, and creates one only if there is none: **deployments that declare the same window on the same instrument share it**, so an event is copied once per distinct window, not once per model. Each deployment still has a `MutableModelInputs` of its own, with the views of its windows under its model's input names: a `Window` has no name, since two models may call the same one differently. A deployment cannot declare the same window twice, on the same instrument and kind: the model could not tell which of the two fired.
+
+In short:
+
+1. **At startup**, for every input of every deployment, the evaluator looks in the input's cell for a window with the same `WindowDefinition`: it reuses it if there is one, and otherwise creates the `EventWindow` and its `WindowSubscription` at the end of the cell. It then takes the view of each of the model's windows, creates the deployment's `MutableModelInputs` with the model's input names and its `ModelRunner`, and adds the runner to the list of every window the model uses.
+2. **When an event arrives**, the evaluator goes from the ring to the cell of the event's kind and instrument, and appends the event to each of its windows. For each window that fires, it goes through its runners in deployment order: `update(window)` lets the `MutableModelInputs` find, by identity, which input fired, and `evaluate()` runs the model, which reads its inputs, and returns its `ModelOutput`. A model that throws is counted in `RunnerCounters` and produces nothing, so `evaluate()` never throws. If the output has something to publish, the evaluator hands it to the `PublisherService` before running the next model, since each output is reused at its next evaluation.
+
+At startup, once, on Spring's thread:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Config as ModelEngineConfiguration
+    participant Evaluator
+    participant Table as table[type][instrument]
+    participant EventWindow
+    participant Inputs as MutableModelInputs
+    participant Runner as ModelRunner
+
+    Config->>Evaluator: new Evaluator(..., deployedModels, publisherService, runnerCounters)
+    loop every DeployedModel, in deployment order
+        loop every DeployedInput of the model
+            Evaluator->>Table: find(cell, WindowDefinition)
+            alt the cell has no window with that definition
+                Evaluator->>EventWindow: EventWindow.of(eventType, definition)
+                Evaluator->>Table: add WindowSubscription(window, empty runners) at the end of the cell
+            else another deployment declared it
+                Table-->>Evaluator: its WindowSubscription, shared
+            end
+            Evaluator->>EventWindow: view()
+            EventWindow-->>Evaluator: its Window, always the same object
+        end
+        Evaluator->>Inputs: new MutableModelInputs(input names, views)
+        Evaluator->>Runner: ModelRunner.of(deployed, inputs, runnerCounters)
+        Note over Runner: an IndicatorRunner or an AlertRuleRunner,<br/>by the kind of model
+        loop every WindowSubscription the model uses
+            Evaluator->>Table: runners.add(runner)
+        end
+    end
+```
+
+For each event, on the evaluator thread, allocation-free:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ring as Disruptor ring
+    participant Evaluator
+    participant Table as table[type][instrument]
+    participant EventWindow
+    participant Runner as ModelRunner
+    participant Inputs as MutableModelInputs
+    participant Model
+    participant Counters as RunnerCounters
+    participant Publishing as PublisherService
+
+    Ring->>Evaluator: onEventHandler(slot)
+    Evaluator->>Table: cell of the event's kind and instrument id
+    loop every WindowSubscription of the cell
+        Evaluator->>EventWindow: append(event)
+        Note over EventWindow: copies the event into its own objects<br/>and refills its Window
+        alt the window fires
+            EventWindow-->>Evaluator: its Window
+            loop every runner of the window, by index
+                Evaluator->>Runner: update(window)
+                Runner->>Inputs: fired(window)
+                Note over Inputs: finds the input whose view<br/>is that window, by identity
+                Evaluator->>Runner: evaluate(), which never throws
+                Note over Runner: try { evaluateModel() }
+                Runner->>Model: evaluate(inputs), through AlertArming for an alert rule
+                Model->>Inputs: trades("…"), bestBidAsks("…"), fired()
+                alt the model throws
+                    Runner->>Counters: countFailedEvaluation()
+                    Note over Runner: logged at most once per interval
+                    Runner-->>Evaluator: null
+                else it returns
+                    Model-->>Runner: IndicatorOutput or Alert, or null
+                    Runner-->>Evaluator: the ModelOutput, or null
+                end
+                opt the output is not null and hasValue()
+                    Evaluator->>Publishing: publish(output)
+                    Note over Publishing: sends it to every publisher of its kind<br/>(IndicatorPublisher or AlertPublisher)
+                end
+            end
+        else it does not fire
+            EventWindow-->>Evaluator: null
+        end
+    end
+```
+
+Nothing a model throws leaves its runner: `ModelRunner.evaluate` catches it, counts it in `RunnerCounters`, logs it and returns `null`, so nothing is published. Each runner has its own rate-limited log, so one failing deployment never hides another's. Publishing, and what happens when a publisher refuses or throws, is the `PublisherService`'s job: the evaluator only hands it each output with something to publish.
 
 **Each window keeps its own copies.** The event it is given is a ring slot, which the ring overwrites as soon as the evaluator moves on, so a window copies it into objects it allocated once, when it was created. A window never grows, and never overwrites an event its model can still read:
 
@@ -88,17 +179,19 @@ At startup the [`Evaluator`](src/main/java/com/argus/modelengine/application/Eva
 | :--- | :--- |
 | Model Z: tumbling window of 100 on A's top of book | one tumbling window of 100, with 200 copies |
 | Model Y: every update of B | two sliding windows of 1, on B's trades and on B's top of book |
+| Model Y deployed again on B | no new window: it shares the two of the first deployment |
 | Nobody uses A's trades | no window: A's trades are not kept |
 
 **What models receive.** A [`Window`](src/main/java/com/argus/modelengine/domain/window/Window.java): a very simple class with record-style accessors, `events()`, the array of events oldest first, and `now()`. A window fires only once it is full, so the array always has the window's count of events; before its first firing it is empty. Each window creates its `Window` once and refills it when it fires, so firing allocates nothing. It is a class rather than a record because a record is immutable: a new one per firing would allocate. A model with several inputs may keep the `Window` of each and read the others when one fires. Each event is a mutable class (`MutableTrade`, `MutableBestBidAsk`) seen through a read-only interface (`Trade`, `BestBidAsk`). Both are reused, so they are valid only during the evaluation that received them. A model that needs a value later copies the value.
 
 **Prices and quantities** are exact `Decimal64` mantissas (a `long` at a scale of 10⁻⁸), as on the wire: `priceMantissa()`, `bidPriceMantissa()` and so on. A `BigDecimal` would allocate on every read and every operation, and a `double` is not exact. Python models will get them as Python `decimal.Decimal` values, built by the SDK from the mantissa, which reaches Python as an exact `int` (ADR 0029).
 
-**What a model declares.** A [`ModelConfiguration`](src/main/java/com/argus/modelengine/domain/model/ModelConfiguration.java), immutable and built with a builder, lists its inputs. Each input has a name, a kind of event and a window. The name is also the slot a deployment fills with an instrument: a model is a template, and its instruments are chosen when it is deployed ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md)). Model Z of the example:
+**What a model declares.** A [`ModelConfiguration`](src/main/java/com/argus/modelengine/domain/model/configuration/ModelConfiguration.java), immutable and built with a builder, lists its inputs. Each input has a name, a kind of event and a window. The name is also the slot a deployment fills with an instrument: a model is a template, and its instruments are chosen when it is deployed ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md)). Model Z of the example:
 
 ```java
-ModelConfiguration.builder()
+IndicatorConfiguration.builder()
     .input("quotes", MarketEventType.BEST_BID_ASK, WindowDefinition.tumbling(100))
+    .output("mid", "Mid price of the last update of each slice")
     .build();
 ```
 

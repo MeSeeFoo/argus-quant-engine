@@ -40,7 +40,7 @@ public abstract non-sealed class Indicator implements Model {
    * @throws IllegalStateException if the indicator is not deployed, or returned other values than
    *     its own
    */
-  public final @Nullable IndicatorOutput run(ModelInputs inputs) {
+  public final @Nullable IndicatorOutput resetOutputAndEvaluate(ModelInputs inputs) {
     IndicatorOutput values = output();
     values.reset();
     IndicatorOutput returned = evaluate(inputs);

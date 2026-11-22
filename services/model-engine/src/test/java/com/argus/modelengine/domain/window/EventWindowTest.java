@@ -17,22 +17,21 @@ class EventWindowTest {
   private final TestEvents events = new TestEvents();
 
   @Test
-  void theViewDescribesTheInputItServes() {
-    Window<Trade> trades = EventWindow.ofTrades("trades", WindowDefinition.sliding(3)).view();
-    Window<BestBidAsk> quotes =
-        EventWindow.ofBestBidAsks("quotes", WindowDefinition.tumbling(100)).view();
+  void theViewDescribesTheWindow() {
+    EventWindow<Trade> tradeWindow = EventWindow.ofTrades(WindowDefinition.sliding(3));
+    Window<Trade> trades = tradeWindow.view();
+    Window<BestBidAsk> quotes = EventWindow.ofBestBidAsks(WindowDefinition.tumbling(100)).view();
 
-    assertThat(trades.name()).isEqualTo("trades");
+    assertThat(tradeWindow.definition()).isEqualTo(WindowDefinition.sliding(3));
     assertThat(trades.eventType()).isEqualTo(MarketEventType.TRADE);
     assertThat(trades.windowType()).isEqualTo(WindowDefinition.Type.SLIDING);
-    assertThat(quotes.name()).isEqualTo("quotes");
     assertThat(quotes.eventType()).isEqualTo(MarketEventType.BEST_BID_ASK);
     assertThat(quotes.windowType()).isEqualTo(WindowDefinition.Type.TUMBLING);
   }
 
   @Test
   void aSlidingWindowHoldsTheLastEventsAndFiresOnEachOneOnceFull() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(3));
 
     assertThat(window.append(events.trade(1, 1))).isNull();
     assertThat(window.append(events.trade(2, 2))).isNull();
@@ -45,7 +44,7 @@ class EventWindowTest {
 
   @Test
   void aSlidingWindowWithASlideFiresOnceFullThenEverySlideEvents() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(4, 2));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(4, 2));
 
     assertThat(firedAt(window, 9)).containsExactly(4, 6, 8);
     assertThat(ids(window.view())).containsExactly(6L, 7L, 8L, 9L);
@@ -53,7 +52,7 @@ class EventWindowTest {
 
   @Test
   void aSlideOfTheWholeCountFiresOncePerCount() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(3, 3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(3, 3));
 
     assertThat(firedAt(window, 9)).containsExactly(3, 6, 9);
     assertThat(ids(window.view())).containsExactly(7L, 8L, 9L);
@@ -62,7 +61,7 @@ class EventWindowTest {
   @Test
   void betweenFiringsTheViewHoldsTheLastEventsInOrder() {
     // A model with several inputs reads this one when another fires: never a mix of old and new
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(3, 3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(3, 3));
 
     assertThat(firedAt(window, 4)).containsExactly(3);
     assertThat(ids(window.view())).containsExactly(2L, 3L, 4L);
@@ -87,8 +86,8 @@ class EventWindowTest {
 
   @Test
   void theViewIsEmptyUntilTheWindowFirstFires() {
-    EventWindow<Trade> sliding = EventWindow.ofTrades("trades", WindowDefinition.sliding(3));
-    EventWindow<Trade> tumbling = EventWindow.ofTrades("trades", WindowDefinition.tumbling(3));
+    EventWindow<Trade> sliding = EventWindow.ofTrades(WindowDefinition.sliding(3));
+    EventWindow<Trade> tumbling = EventWindow.ofTrades(WindowDefinition.tumbling(3));
 
     sliding.append(events.trade(1, 1));
     tumbling.append(events.trade(1, 1));
@@ -99,8 +98,7 @@ class EventWindowTest {
 
   @Test
   void aSlidingWindowOfOneIsEveryUpdate() {
-    EventWindow<BestBidAsk> window =
-        EventWindow.ofBestBidAsks("quotes", WindowDefinition.sliding(1));
+    EventWindow<BestBidAsk> window = EventWindow.ofBestBidAsks(WindowDefinition.sliding(1));
 
     for (int id = 1; id <= 3; id++) {
       Window<BestBidAsk> fired = window.append(events.bestBidAsk(id, id));
@@ -113,15 +111,14 @@ class EventWindowTest {
 
   @Test
   void aWindowThatDoesNotFireReturnsNull() {
-    EventWindow<BestBidAsk> window =
-        EventWindow.ofBestBidAsks("quotes", WindowDefinition.tumbling(2));
+    EventWindow<BestBidAsk> window = EventWindow.ofBestBidAsks(WindowDefinition.tumbling(2));
 
     assertThat(window.append(events.bestBidAsk(1, 1))).isNull();
   }
 
   @Test
   void aTumblingWindowFiresOnceEverySliceAndHoldsTheLastClosedOne() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.tumbling(3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.tumbling(3));
     List<Integer> firedAt = new ArrayList<>();
 
     for (int id = 1; id <= 8; id++) {
@@ -136,7 +133,7 @@ class EventWindowTest {
 
   @Test
   void theClosedSliceStaysIntactWhileTheNextOneFills() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.tumbling(3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.tumbling(3));
 
     for (int id = 1; id <= 5; id++) {
       window.append(events.trade(id, id));
@@ -147,7 +144,7 @@ class EventWindowTest {
 
   @Test
   void aTumblingWindowKeepsGoingForAnyNumberOfEvents() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.tumbling(100));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.tumbling(100));
 
     for (int id = 1; id <= 1_050; id++) {
       window.append(events.trade(id, id));
@@ -162,7 +159,7 @@ class EventWindowTest {
 
   @Test
   void aSlidingWindowKeepsGoingForAnyNumberOfEvents() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(7));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(7));
 
     for (int id = 1; id <= 1_000; id++) {
       window.append(events.trade(id, id));
@@ -173,7 +170,7 @@ class EventWindowTest {
 
   @Test
   void theViewIsAlwaysTheSameObject() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.tumbling(2));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.tumbling(2));
     Window<Trade> view = window.view();
 
     for (int id = 1; id <= 6; id++) {
@@ -186,7 +183,7 @@ class EventWindowTest {
 
   @Test
   void keepsCopiesSoTheEventItWasGivenCanBeReused() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(1));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(1));
     Trade source = events.trade(1, 1);
 
     window.append(source);
@@ -198,7 +195,7 @@ class EventWindowTest {
 
   @Test
   void copiesEveryFieldOfATrade() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(1));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(1));
 
     window.append(events.trade(7, 50));
 
@@ -215,8 +212,7 @@ class EventWindowTest {
 
   @Test
   void copiesEveryFieldOfATopOfBookUpdate() {
-    EventWindow<BestBidAsk> window =
-        EventWindow.ofBestBidAsks("quotes", WindowDefinition.sliding(1));
+    EventWindow<BestBidAsk> window = EventWindow.ofBestBidAsks(WindowDefinition.sliding(1));
 
     window.append(events.bestBidAsk(7, 50));
 
@@ -235,7 +231,7 @@ class EventWindowTest {
   @Test
   void followsArrivalOrderAtAnySpeed() {
     // A day of events replayed in a loop: windows only count events, the clock never matters
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(3));
 
     for (int id = 1; id <= 1_000; id++) {
       window.append(events.trade(id, id * 86L * SECOND));
@@ -247,7 +243,7 @@ class EventWindowTest {
 
   @Test
   void nowNeverGoesBackwardsAndLateEventsAreNotReordered() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.sliding(3));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.sliding(3));
 
     assertThat(window.view().now()).isEqualTo(Window.NO_TIMESTAMP);
     window.append(events.trade(1, 10 * SECOND));
@@ -260,7 +256,7 @@ class EventWindowTest {
 
   @Test
   void nowOfATumblingWindowFollowsEveryEvent() {
-    EventWindow<Trade> window = EventWindow.ofTrades("trades", WindowDefinition.tumbling(2));
+    EventWindow<Trade> window = EventWindow.ofTrades(WindowDefinition.tumbling(2));
 
     window.append(events.trade(1, 1));
     window.append(events.trade(2, 2));

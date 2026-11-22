@@ -26,7 +26,7 @@ import java.util.List;
  * indicator never does. Used only on the evaluator thread; the engine reads it after each
  * evaluation.
  */
-public final class IndicatorOutput {
+public final class IndicatorOutput implements ModelOutput {
 
   /** A value the indicator did not set: it does not have enough data for it yet. */
   public static final long NO_VALUE = Long.MIN_VALUE;
@@ -110,11 +110,18 @@ public final class IndicatorOutput {
     return values.length;
   }
 
+  public void copyFrom(IndicatorOutput other) {
+    this.outputs.clear();
+    this.outputs.addAll(other.outputs);
+    System.arraycopy(other.values, 0, this.values, 0, other.values.length);
+  }
+
   /**
    * Whether the indicator set at least one value in this evaluation; if not, nothing is published.
    *
    * @return {@code true} if a value is set
    */
+  @Override
   public boolean hasValue() {
     for (long value : values) {
       if (value != NO_VALUE) {

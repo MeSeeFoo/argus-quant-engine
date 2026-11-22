@@ -20,7 +20,6 @@ public final class MarketDataCounters {
   private final AtomicLong duplicateBestBidAsks = new AtomicLong();
   private final AtomicLong droppedEvents = new AtomicLong();
   private final AtomicLong skippedEvents = new AtomicLong();
-  private final AtomicLong failedEvaluations = new AtomicLong();
 
   /**
    * Publisher sessions seen: one per gateway that started sending, or took over.
@@ -77,15 +76,6 @@ public final class MarketDataCounters {
   }
 
   /**
-   * Evaluations that threw, of every model.
-   *
-   * @return the count since the engine started
-   */
-  public long failedEvaluations() {
-    return failedEvaluations.get();
-  }
-
-  /**
    * Counts a publisher session that started. Reader thread.
    *
    * @return the count, this one included
@@ -139,14 +129,5 @@ public final class MarketDataCounters {
    */
   long countSkippedEvents(long events) {
     return skippedEvents.addAndGet(events);
-  }
-
-  /**
-   * Counts an evaluation that threw. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countFailedEvaluation() {
-    return failedEvaluations.incrementAndGet();
   }
 }
