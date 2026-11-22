@@ -2,6 +2,7 @@ package com.argus.modelengine.domain.model;
 
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
+import com.argus.modelengine.domain.model.configuration.InputDefinition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -9,8 +10,8 @@ import java.util.Map;
 /**
  * A model bound to its instruments, as the engine runs it (ADR 0014): each input the model
  * declared, joined with the instrument the deployment chose. The same model may be deployed several
- * times, each a {@code DeployedModel} of its own. Created at startup with {@link #deploy}.
- * Immutable.
+ * times, each with a model object of its own, since the object holds the deployment's outputs and
+ * state. Created at startup with {@link #deploy}. Immutable.
  *
  * @param model the model to evaluate
  * @param inputs its inputs, in the order the model declared them, at least one
@@ -31,14 +32,16 @@ public record DeployedModel(Model model, List<DeployedInput> inputs) {
 
   /**
    * Deploys a model on instruments: joins each input the model declared with the instrument the
-   * deployment chose for it. Startup only.
+   * deployment chose for it, then allocates the deployment's outputs and gives them to the model.
+   * Startup only.
    *
-   * @param model the model
+   * @param model the model, an object no other deployment uses
    * @param instruments the deployment's choice: the instrument of each input, by input name
    * @param engineInstruments the instruments the engine handles, which number them
    * @return the deployed model
    * @throws IllegalArgumentException if an input has no instrument, a name is not an input of the
    *     model, or an instrument is not one the engine handles
+   * @throws IllegalStateException if the model object is already deployed
    */
   public static DeployedModel deploy(
       Model model, Map<String, Instrument> instruments, Instruments engineInstruments) {
@@ -62,6 +65,12 @@ public record DeployedModel(Model model, List<DeployedInput> inputs) {
     if (instruments.size() != deployed.size()) {
       throw new IllegalArgumentException(
           "instruments given for inputs the model does not declare: " + instruments.keySet());
+    }
+    // Only once everything is valid, so a deployment that fails leaves the model object unused
+    switch (model) {
+      case Indicator indicator ->
+          indicator.bind(new IndicatorOutput(indicator.modelConfiguration()));
+      case AlertRule rule -> rule.bind(new Alert());
     }
     return new DeployedModel(model, deployed);
   }

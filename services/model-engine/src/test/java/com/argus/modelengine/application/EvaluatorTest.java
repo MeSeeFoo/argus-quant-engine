@@ -12,14 +12,21 @@ import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.marketdata.Trade;
+import com.argus.modelengine.domain.model.Alert;
+import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.Indicator;
+import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.Model;
-import com.argus.modelengine.domain.model.ModelConfiguration;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.configuration.AlertMode;
+import com.argus.modelengine.domain.model.configuration.AlertRuleConfiguration;
+import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -45,17 +52,31 @@ class EvaluatorTest {
   private long nextId = 1;
 
   /** Model Y: every trade and every top-of-book update of one instrument. */
-  private final ModelConfiguration modelY =
-      ModelConfiguration.builder()
+  private final IndicatorConfiguration modelY =
+      IndicatorConfiguration.builder()
           .input("trades", TRADE, WindowDefinition.sliding(1))
           .input("quotes", BEST_BID_ASK, WindowDefinition.sliding(1))
+          .output("last_trade_id", "Id of the last trade")
           .build();
 
   /** Model Z: the top of book in slices of 3 updates. */
-  private final ModelConfiguration modelZ =
-      ModelConfiguration.builder()
+  private final IndicatorConfiguration modelZ =
+      IndicatorConfiguration.builder()
           .input("quotes", BEST_BID_ASK, WindowDefinition.tumbling(3))
+          .output("slices", "Slices closed so far")
           .build();
+
+  @Test
+  void runsAnAlertRuleThroughItsArming() throws Exception {
+    RecordingRule rule = new RecordingRule();
+    Evaluator evaluator = evaluator(deploy(rule, Map.of("trades", SAN)));
+
+    publishTrade(0);
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(rule.evaluations).as("EDGE evaluates the condition every time").isEqualTo(2);
+  }
 
   @Test
   void runsTheModelOfAWindowThatFiresWithAllItsInputs() throws Exception {
@@ -195,25 +216,25 @@ class EvaluatorTest {
   }
 
   /** Writes down what it saw at each evaluation. */
-  private static final class RecordingModel implements Model {
+  private static final class RecordingModel extends Indicator {
 
     final List<String> fired = new ArrayList<>();
     final List<Long> lastTradeIds = new ArrayList<>();
     final List<Integer> quotesSeen = new ArrayList<>();
     boolean fail = false;
-    private final ModelConfiguration configuration;
+    private final IndicatorConfiguration configuration;
 
-    RecordingModel(ModelConfiguration configuration) {
+    RecordingModel(IndicatorConfiguration configuration) {
       this.configuration = configuration;
     }
 
     @Override
-    public ModelConfiguration modelConfiguration() {
+    public IndicatorConfiguration modelConfiguration() {
       return configuration;
     }
 
     @Override
-    public void evaluate(ModelInputs inputs) {
+    protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       if (fail) {
         throw new IllegalStateException("deliberate failure");
       }
@@ -224,6 +245,29 @@ class EvaluatorTest {
       }
       // Every model of these tests has a "quotes" input
       quotesSeen.add(inputs.bestBidAsks("quotes").events().length);
+      return null;
+    }
+  }
+
+  /** A rule whose condition always holds, which counts how often it is evaluated. */
+  private static final class RecordingRule extends AlertRule {
+
+    int evaluations = 0;
+    private final AlertRuleConfiguration configuration =
+        AlertRuleConfiguration.builder()
+            .input("trades", TRADE, WindowDefinition.sliding(1))
+            .alert("always", "Raised on every trade", AlertMode.EDGE)
+            .build();
+
+    @Override
+    public AlertRuleConfiguration modelConfiguration() {
+      return configuration;
+    }
+
+    @Override
+    protected Alert evaluate(ModelInputs inputs) {
+      evaluations++;
+      return alert().raise(Alert.Severity.INFO, "a trade");
     }
   }
 }

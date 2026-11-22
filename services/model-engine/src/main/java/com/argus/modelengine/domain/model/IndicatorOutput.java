@@ -1,0 +1,153 @@
+package com.argus.modelengine.domain.model;
+
+import com.argus.modelengine.domain.marketdata.Decimal64;
+import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
+import com.argus.modelengine.domain.model.configuration.OutputDefinition;
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * The values of one deployment of an {@link Indicator}, one per output it declared, in the same
+ * order (ADR 0030). The engine allocates it once per deployment and resets it before each
+ * evaluation; the indicator reaches it through {@link Indicator#output()}, sets the values it has
+ * and returns it:
+ *
+ * <pre>{@code
+ * protected IndicatorOutput evaluate(ModelInputs inputs) {
+ *   return output().set("mid", (bid + ask) / 2);
+ * }
+ * }</pre>
+ *
+ * <p>Each value is an exact {@code Decimal64} mantissa: a {@code long} at a scale of 10⁻⁸, as on
+ * the wire.
+ *
+ * <p>Only the engine creates it, when it deploys the indicator ({@link DeployedModel#deploy}): an
+ * indicator never does. Used only on the evaluator thread; the engine reads it after each
+ * evaluation.
+ */
+public final class IndicatorOutput {
+
+  /** A value the indicator did not set: it does not have enough data for it yet. */
+  public static final long NO_VALUE = Long.MIN_VALUE;
+
+  private final List<OutputDefinition> outputs;
+  private final long[] values;
+
+  /**
+   * Creates the values of one deployment, all {@link #NO_VALUE}. Startup only; only {@link
+   * DeployedModel} calls it, so models cannot create their own.
+   *
+   * @param configuration the indicator's configuration, which names its outputs
+   */
+  IndicatorOutput(IndicatorConfiguration configuration) {
+    this.outputs = configuration.outputs();
+    this.values = new long[outputs.size()];
+    Arrays.fill(values, NO_VALUE);
+  }
+
+  /**
+   * Sets a value by its output's name. Allocation-free; it compares the names one by one, so an
+   * indicator with many outputs may prefer {@link #set(int, long)}.
+   *
+   * @param name the output's name, as declared
+   * @param mantissa its exact {@code Decimal64} mantissa
+   * @return this output
+   * @throws IllegalArgumentException if the indicator declared no output with that name
+   */
+  public IndicatorOutput set(String name, long mantissa) {
+    return set(indexOf(name), mantissa);
+  }
+
+  /**
+   * Sets a value by its output's position. Allocation-free.
+   *
+   * @param index the output's position in the configuration
+   * @param mantissa its exact {@code Decimal64} mantissa
+   * @return this output
+   * @throws IndexOutOfBoundsException if there is no such output
+   */
+  public IndicatorOutput set(int index, long mantissa) {
+    values[index] = mantissa;
+    return this;
+  }
+
+  /**
+   * Sets a value from a {@code BigDecimal}, for models that compute with them. It is rounded half
+   * even to 8 decimals, the scale of the wire ({@link Decimal64#mantissaOf}).
+   *
+   * <p>Computing with {@code BigDecimal} allocates on every operation, so a model that does it on
+   * every event breaks the zero-allocation rule of the hot path. Built-in models use {@link
+   * #set(String, long)} instead (ADR 0015).
+   *
+   * @param name the output's name, as declared
+   * @param value the value
+   * @return this output
+   * @throws IllegalArgumentException if the indicator declared no output with that name
+   * @throws ArithmeticException if the value does not fit a {@code Decimal64}
+   */
+  public IndicatorOutput set(String name, BigDecimal value) {
+    return set(indexOf(name), Decimal64.mantissaOf(value));
+  }
+
+  /**
+   * One value.
+   *
+   * @param index the output's position in the configuration
+   * @return its mantissa, or {@link #NO_VALUE}
+   * @throws IndexOutOfBoundsException if there is no such output
+   */
+  public long valueMantissa(int index) {
+    return values[index];
+  }
+
+  /**
+   * How many values there are: one per output the indicator declared.
+   *
+   * @return the count
+   */
+  public int size() {
+    return values.length;
+  }
+
+  /**
+   * Whether the indicator set at least one value in this evaluation; if not, nothing is published.
+   *
+   * @return {@code true} if a value is set
+   */
+  public boolean hasValue() {
+    for (long value : values) {
+      if (value != NO_VALUE) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Sets every value back to {@link #NO_VALUE}. The engine calls it before each evaluation, so the
+   * indicator only sets what it has. Allocation-free.
+   *
+   * @return this output
+   */
+  public IndicatorOutput reset() {
+    Arrays.fill(values, NO_VALUE);
+    return this;
+  }
+
+  /**
+   * The position of an output.
+   *
+   * @param name its name
+   * @return its position
+   * @throws IllegalArgumentException if there is no output with that name
+   */
+  private int indexOf(String name) {
+    for (int i = 0; i < values.length; i++) {
+      if (outputs.get(i).name().equals(name)) {
+        return i;
+      }
+    }
+    throw new IllegalArgumentException("the indicator declares no output '" + name + "'");
+  }
+}

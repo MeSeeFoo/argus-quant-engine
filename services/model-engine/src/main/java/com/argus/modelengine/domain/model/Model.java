@@ -1,10 +1,14 @@
 package com.argus.modelengine.domain.model;
 
+import com.argus.modelengine.domain.model.configuration.ModelConfiguration;
+
 /**
- * A model the engine runs: it declares its inputs once, and is evaluated each time one of their
- * windows fires (ADR 0014, ADR 0029). Its outputs arrive with the model contract (#112).
+ * A model the engine runs: it declares its inputs and outputs once, and is evaluated each time one
+ * of its windows fires (ADR 0014, ADR 0029). There are two kinds, each with its own configuration
+ * and its own evaluation: an {@link Indicator} computes values, an {@link AlertRule} decides
+ * whether to raise an alert.
  */
-public interface Model {
+public sealed interface Model permits Indicator, AlertRule {
 
   /**
    * What the model declares about itself. Read once, when the model is registered.
@@ -12,13 +16,4 @@ public interface Model {
    * @return its configuration
    */
   ModelConfiguration modelConfiguration();
-
-  /**
-   * Evaluates the model, on the evaluator thread, each time one of its windows fires. It must not
-   * block or allocate in steady state, and should not throw: a failure is counted and the engine
-   * carries on with the next event.
-   *
-   * @param inputs the windows of all its inputs, and which one fired; valid only during this call
-   */
-  void evaluate(ModelInputs inputs);
 }

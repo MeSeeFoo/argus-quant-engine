@@ -3,8 +3,11 @@ package com.argus.modelengine.application;
 import com.argus.log.RateLimitedLog;
 import com.argus.modelengine.domain.marketdata.MarketEvent;
 import com.argus.modelengine.domain.marketdata.MarketEventType;
+import com.argus.modelengine.domain.model.AlertArming;
+import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedInput;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.Model;
 import com.argus.modelengine.domain.model.MutableModelInputs;
 import com.argus.modelengine.domain.window.EventWindow;
@@ -129,7 +132,7 @@ public final class Evaluator implements Agent {
    */
   private void run(Deployment deployment) {
     try {
-      deployment.model().evaluate(deployment.inputs());
+      deployment.evaluate();
     } catch (RuntimeException failure) {
       counters.countFailedEvaluation();
       deployment.failed(failure);
@@ -152,8 +155,7 @@ public final class Evaluator implements Agent {
     for (DeployedModel deployed : deployedModels) {
       List<DeployedInput> deployedInputs = deployed.inputs();
       EventWindow<?>[] windows = windowsOf(deployedInputs, instruments);
-      Deployment deployment =
-          new Deployment(deployed.model(), new MutableModelInputs(viewsOf(windows)));
+      Deployment deployment = Deployment.of(deployed, new MutableModelInputs(viewsOf(windows)));
       for (int i = 0; i < deployedInputs.size(); i++) {
         int type = deployedInputs.get(i).eventType().index();
         int id = deployedInputs.get(i).instrumentId();
@@ -229,14 +231,14 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * One deployed model as the evaluator runs it: the model, the inputs it reads, and its failures.
-   * Each deployment logs its own failures, so one that keeps throwing never hides another's.
-   * Evaluator thread only.
+   * One deployed model as the evaluator runs it: the inputs it reads, the outputs the engine
+   * allocated for it, and its failures. Each kind of model has its own subclass, holding only what
+   * that kind needs. Each deployment logs its own failures, so one that keeps throwing never hides
+   * another's. Evaluator thread only.
    */
-  private static final class Deployment {
+  private abstract static sealed class Deployment permits IndicatorDeployment, AlertRuleDeployment {
 
-    private final Model model;
-    private final MutableModelInputs inputs;
+    final MutableModelInputs inputs;
     private final RateLimitedLog failureLog = new RateLimitedLog(LOG, FAILURE_LOG_INTERVAL);
     // Built once, so logging a failure builds no message
     private final String failureMessage;
@@ -245,23 +247,27 @@ public final class Evaluator implements Agent {
     /**
      * Creates the deployment of a model with its inputs. Startup only.
      *
-     * @param model the model
+     * @param model the model, named in the failure log
      * @param inputs its inputs, one per window
      */
     Deployment(Model model, MutableModelInputs inputs) {
-      this.model = model;
       this.inputs = inputs;
       // The model's class until deployments have an id (#112)
       this.failureMessage = "Model " + model.getClass().getName() + " threw while evaluating";
     }
 
     /**
-     * The model.
+     * Creates the deployment of either kind of model. Startup only.
      *
-     * @return the model
+     * @param deployed the deployed model, which already holds its outputs
+     * @param inputs its inputs, one per window
+     * @return the deployment
      */
-    Model model() {
-      return model;
+    static Deployment of(DeployedModel deployed, MutableModelInputs inputs) {
+      return switch (deployed.model()) {
+        case Indicator indicator -> new IndicatorDeployment(indicator, inputs);
+        case AlertRule rule -> new AlertRuleDeployment(rule, inputs);
+      };
     }
 
     /**
@@ -274,6 +280,12 @@ public final class Evaluator implements Agent {
     }
 
     /**
+     * Evaluates the model with its inputs. Evaluator thread. Allocation-free. What the model
+     * produces is handed to the outbound port once #112 adds it.
+     */
+    abstract void evaluate();
+
+    /**
      * Counts a failed evaluation, and logs it at most once per interval.
      *
      * @param failure what the model threw
@@ -281,6 +293,56 @@ public final class Evaluator implements Agent {
     void failed(RuntimeException failure) {
       failures++;
       failureLog.error(failureMessage, failures, failure);
+    }
+  }
+
+  /** A deployed {@link Indicator}. */
+  private static final class IndicatorDeployment extends Deployment {
+
+    private final Indicator indicator;
+
+    /**
+     * Creates the deployment. Startup only.
+     *
+     * @param indicator the indicator, which holds the values the engine allocated for it
+     * @param inputs its inputs
+     */
+    IndicatorDeployment(Indicator indicator, MutableModelInputs inputs) {
+      super(indicator, inputs);
+      this.indicator = indicator;
+    }
+
+    @Override
+    void evaluate() {
+      // Resets the values first, so the indicator only sets what it has this time
+      indicator.run(inputs);
+    }
+  }
+
+  /**
+   * A deployed {@link AlertRule}, with whether its alert is armed: the engine, not the rule, keeps
+   * that state.
+   */
+  private static final class AlertRuleDeployment extends Deployment {
+
+    private final AlertRule rule;
+    private final AlertArming arming;
+
+    /**
+     * Creates the deployment, armed. Startup only.
+     *
+     * @param rule the rule, which holds the alert the engine allocated for it
+     * @param inputs its inputs
+     */
+    AlertRuleDeployment(AlertRule rule, MutableModelInputs inputs) {
+      super(rule, inputs);
+      this.rule = rule;
+      this.arming = new AlertArming(rule.modelConfiguration().mode());
+    }
+
+    @Override
+    void evaluate() {
+      arming.evaluate(rule, inputs);
     }
   }
 

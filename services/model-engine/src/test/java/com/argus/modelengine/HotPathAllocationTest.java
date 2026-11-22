@@ -21,9 +21,10 @@ import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.marketdata.BestBidAsk;
 import com.argus.modelengine.domain.marketdata.Trade;
 import com.argus.modelengine.domain.model.DeployedModel;
-import com.argus.modelengine.domain.model.Model;
-import com.argus.modelengine.domain.model.ModelConfiguration;
+import com.argus.modelengine.domain.model.Indicator;
+import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import io.aeron.Aeron;
 import io.aeron.ExclusivePublication;
@@ -230,23 +231,24 @@ class HotPathAllocationTest {
    * A model with a sliding window on trades and a tumbling one on top-of-book updates, which reads
    * every event its windows hand it. Allocation-free, like a built-in model must be.
    */
-  private static final class SummingModel implements Model {
+  private static final class SummingModel extends Indicator {
 
-    private final ModelConfiguration configuration =
-        ModelConfiguration.builder()
+    private final IndicatorConfiguration configuration =
+        IndicatorConfiguration.builder()
             .input("trades", TRADE, WindowDefinition.sliding(20))
             .input("quotes", BEST_BID_ASK, WindowDefinition.tumbling(10))
+            .output("sum", "Sum of the prices, spreads and times read so far")
             .build();
     private long evaluations = 0;
     private long sum = 0;
 
     @Override
-    public ModelConfiguration modelConfiguration() {
+    public IndicatorConfiguration modelConfiguration() {
       return configuration;
     }
 
     @Override
-    public void evaluate(ModelInputs inputs) {
+    protected IndicatorOutput evaluate(ModelInputs inputs) {
       evaluations++;
       for (Trade trade : inputs.trades("trades").events()) {
         sum += trade.priceMantissa();
@@ -255,6 +257,8 @@ class HotPathAllocationTest {
         sum += quote.askPriceMantissa() - quote.bidPriceMantissa();
       }
       sum += inputs.trades("trades").now();
+      // The values the engine allocated for this deployment: the model creates none
+      return output().set("sum", sum);
     }
   }
 }

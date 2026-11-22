@@ -9,13 +9,15 @@ import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.model.DeployedModel;
-import com.argus.modelengine.domain.model.Model;
-import com.argus.modelengine.domain.model.ModelConfiguration;
+import com.argus.modelengine.domain.model.Indicator;
+import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -131,20 +133,25 @@ class BackpressureTest {
   }
 
   /** Writes down the id of every trade it is run with. */
-  private static final class TradeIdModel implements Model {
+  private static final class TradeIdModel extends Indicator {
 
     final List<Long> tradeIds = new ArrayList<>();
-    private final ModelConfiguration configuration =
-        ModelConfiguration.builder().input("trades", TRADE, WindowDefinition.sliding(1)).build();
+    private final IndicatorConfiguration configuration =
+        IndicatorConfiguration.builder()
+            .input("trades", TRADE, WindowDefinition.sliding(1))
+            .output("trade_id", "Id of the last trade")
+            .build();
 
     @Override
-    public ModelConfiguration modelConfiguration() {
+    public IndicatorConfiguration modelConfiguration() {
       return configuration;
     }
 
     @Override
-    public void evaluate(ModelInputs inputs) {
+    protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       tradeIds.add(inputs.trades("trades").events()[0].tradeId());
+      // It only records what it saw: nothing to publish
+      return null;
     }
   }
 }
