@@ -11,9 +11,10 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A window of one instrument and kind of event, as one model declared it, by number of events (ADR
+ * A window of one instrument and kind of event, by number of events, as models declared it (ADR
  * 0029). The evaluator {@linkplain #append appends} each event of that instrument and kind, and
- * hands the {@link Window} to its model when it fires.
+ * hands the {@link Window} to the models that declared it when it fires: deployments that declare
+ * the same window on the same instrument share one.
  *
  * <p>The window keeps <b>copies</b> of its events, in objects it allocates once, when it is
  * created: what it is given is a slot of the Disruptor ring, which the ring overwrites as soon as
@@ -30,6 +31,8 @@ public abstract sealed class EventWindow<E extends MarketEvent>
   /** The window's length, or a slice's, in events. */
   final int count;
 
+  private final WindowDefinition definition;
+
   /** What the model receives; always the same object. */
   final Window<E> view;
 
@@ -40,71 +43,60 @@ public abstract sealed class EventWindow<E extends MarketEvent>
   /**
    * Creates the window and its view.
    *
-   * @param name the name of the model's input this window serves
    * @param eventType the kind of event it holds
-   * @param definition what the model declared
+   * @param definition what the models declared
    * @param arrays creates arrays of the event's own type, so a model can read them as such
    * @param factory creates the mutable copies
    * @param copier copies an event into one of them
    */
   EventWindow(
-      String name,
       MarketEventType eventType,
       WindowDefinition definition,
       IntFunction<E[]> arrays,
       Supplier<? extends E> factory,
       Copier<E> copier) {
+    this.definition = definition;
     this.count = definition.count();
     this.arrays = arrays;
     this.factory = factory;
     this.copier = copier;
-    this.view = new Window<>(name, eventType, definition.type(), arrays.apply(0));
+    this.view = new Window<>(eventType, definition.type(), arrays.apply(0));
   }
 
   /**
    * Creates a window of a kind of event known only at runtime, such as a model input's. Startup
    * only. A new kind of event adds its case here.
    *
-   * @param name the name of the model's input it serves
    * @param eventType the kind of event it holds
-   * @param definition what the model declared
+   * @param definition what the models declared
    * @return the empty window
    */
-  public static EventWindow<?> of(
-      String name, MarketEventType eventType, WindowDefinition definition) {
+  public static EventWindow<?> of(MarketEventType eventType, WindowDefinition definition) {
     return switch (eventType) {
-      case TRADE -> ofTrades(name, definition);
-      case BEST_BID_ASK -> ofBestBidAsks(name, definition);
+      case TRADE -> ofTrades(definition);
+      case BEST_BID_ASK -> ofBestBidAsks(definition);
     };
   }
 
   /**
    * Creates a window of trades. Startup only.
    *
-   * @param name the name of the model's input it serves
-   * @param definition what the model declared
+   * @param definition what the models declared
    * @return the empty window
    */
-  public static EventWindow<Trade> ofTrades(String name, WindowDefinition definition) {
+  public static EventWindow<Trade> ofTrades(WindowDefinition definition) {
     return create(
-        name,
-        MarketEventType.TRADE,
-        definition,
-        Trade[]::new,
-        MutableTrade::new,
-        EventWindow::copyTrade);
+        MarketEventType.TRADE, definition, Trade[]::new, MutableTrade::new, EventWindow::copyTrade);
   }
 
   /**
    * Creates a window of top-of-book updates. Startup only.
    *
-   * @param name the name of the model's input it serves
-   * @param definition what the model declared
+   * @param definition what the models declared
    * @return the empty window
    */
-  public static EventWindow<BestBidAsk> ofBestBidAsks(String name, WindowDefinition definition) {
+  public static EventWindow<BestBidAsk> ofBestBidAsks(WindowDefinition definition) {
     return create(
-        name,
         MarketEventType.BEST_BID_ASK,
         definition,
         BestBidAsk[]::new,
@@ -115,9 +107,8 @@ public abstract sealed class EventWindow<E extends MarketEvent>
   /**
    * Creates the window of a definition's type.
    *
-   * @param name the name of the model's input it serves
    * @param eventType the kind of event it holds
-   * @param definition what the model declared
+   * @param definition what the models declared
    * @param arrays creates arrays of the event's own type
    * @param factory creates the mutable copies
    * @param copier copies an event into one of them
@@ -125,16 +116,25 @@ public abstract sealed class EventWindow<E extends MarketEvent>
    * @return the empty window
    */
   private static <E extends MarketEvent> EventWindow<E> create(
-      String name,
       MarketEventType eventType,
       WindowDefinition definition,
       IntFunction<E[]> arrays,
       Supplier<? extends E> factory,
       Copier<E> copier) {
     return switch (definition.type()) {
-      case SLIDING -> new SlidingWindow<>(name, eventType, definition, arrays, factory, copier);
-      case TUMBLING -> new TumblingWindow<>(name, eventType, definition, arrays, factory, copier);
+      case SLIDING -> new SlidingWindow<>(eventType, definition, arrays, factory, copier);
+      case TUMBLING -> new TumblingWindow<>(eventType, definition, arrays, factory, copier);
     };
+  }
+
+  /**
+   * What the models declared, which tells two windows apart on the same instrument and kind of
+   * event. Startup only: deployments that declare the same one share the window.
+   *
+   * @return the definition
+   */
+  public final WindowDefinition definition() {
+    return definition;
   }
 
   /**

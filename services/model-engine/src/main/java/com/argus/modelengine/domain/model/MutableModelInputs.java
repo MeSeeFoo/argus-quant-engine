@@ -6,26 +6,37 @@ import com.argus.modelengine.domain.marketdata.Trade;
 import com.argus.modelengine.domain.window.Window;
 
 /**
- * The engine's side of {@link ModelInputs}: the evaluator records which input {@linkplain
- * #fired(int) fired} just before it runs the model. Models only see the read-only interface.
+ * The engine's side of {@link ModelInputs}: the evaluator tells it which window {@linkplain
+ * #fired(Window) fired} just before it runs the model. Models only see the read-only interface.
  *
  * <p>It holds the windows' views only, never the windows themselves: what a model reads stays apart
- * from what the engine appends to. Created once per deployment, at startup, by the evaluator. Used
- * only on the evaluator thread. Allocation-free.
+ * from what the engine appends to. The names are the model's: a view may be shared by deployments
+ * that declared the same window, each naming it as its own input.
+ *
+ * <p>It is given every view at startup, so an input that has not fired is read as it is at that
+ * moment: the view is the same object its window keeps filling. Created once per deployment, at
+ * startup, by the evaluator. Used only on the evaluator thread. Allocation-free.
  */
 public final class MutableModelInputs implements ModelInputs {
 
+  private final String[] names;
   private final Window<?>[] windows;
   private int fired = 0;
 
   /**
-   * Creates the inputs of a deployment. Startup only. Each window knows its input's name and its
-   * kind of event.
+   * Creates the inputs of a deployment. Startup only.
    *
-   * @param windows the window of each input, in the order the model declared them
+   * @param names the name of each input, in the order the model declared them
+   * @param windows the view of each input's window, in the same order
+   * @throws IllegalArgumentException if there is not one name per window
    */
-  public MutableModelInputs(Window<?>[] windows) {
-    this.windows = windows;
+  public MutableModelInputs(String[] names, Window<?>[] windows) {
+    if (names.length != windows.length) {
+      throw new IllegalArgumentException(
+          names.length + " names given for " + windows.length + " windows");
+    }
+    this.names = names.clone();
+    this.windows = windows.clone();
   }
 
   @Override
@@ -47,17 +58,34 @@ public final class MutableModelInputs implements ModelInputs {
 
   @Override
   public String fired() {
-    return windows[fired].name();
+    return names[fired];
   }
 
   /**
-   * Records which input fired, just before the model runs. Evaluator thread.
+   * Records which input fired, just before the model runs: the one whose view is that window. A
+   * linear scan by identity, over a handful of inputs. Evaluator thread. Allocation-free.
    *
-   * @param index the position of the input whose window fired, in the order the model declared its
-   *     inputs
+   * @param window the view of the window that fired, which the evaluator got from appending to it
+   * @throws IllegalArgumentException if it is not the view of one of these inputs
    */
-  public void fired(int index) {
-    fired = index;
+  public void fired(Window<?> window) {
+    fired = indexOf(window);
+  }
+
+  /**
+   * The position of the input whose view is a window.
+   *
+   * @param window a window's view
+   * @return its position
+   * @throws IllegalArgumentException if no input has that view
+   */
+  private int indexOf(Window<?> window) {
+    for (int i = 0; i < windows.length; i++) {
+      if (windows[i] == window) {
+        return i;
+      }
+    }
+    throw new IllegalArgumentException("the window is not one of the model's inputs");
   }
 
   /**
@@ -86,8 +114,8 @@ public final class MutableModelInputs implements ModelInputs {
    * @throws IllegalArgumentException if the model declared no input with that name
    */
   private int indexOf(String name) {
-    for (int i = 0; i < windows.length; i++) {
-      if (windows[i].name().equals(name)) {
+    for (int i = 0; i < names.length; i++) {
+      if (names[i].equals(name)) {
         return i;
       }
     }

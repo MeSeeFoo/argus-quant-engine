@@ -13,12 +13,13 @@ import org.junit.jupiter.api.Test;
 
 class ModelInputsTest {
 
-  private final EventWindow<Trade> tradeWindow =
-      EventWindow.ofTrades("trades", WindowDefinition.sliding(1));
+  private final EventWindow<Trade> tradeWindow = EventWindow.ofTrades(WindowDefinition.sliding(1));
   private final EventWindow<BestBidAsk> quoteWindow =
-      EventWindow.ofBestBidAsks("quotes", WindowDefinition.sliding(1));
+      EventWindow.ofBestBidAsks(WindowDefinition.sliding(1));
   private final MutableModelInputs inputs =
-      new MutableModelInputs(new Window<?>[] {tradeWindow.view(), quoteWindow.view()});
+      new MutableModelInputs(
+          new String[] {"trades", "quotes"},
+          new Window<?>[] {tradeWindow.view(), quoteWindow.view()});
 
   @Test
   void aModelReadsEachInputByName() {
@@ -43,12 +44,39 @@ class ModelInputsTest {
   }
 
   @Test
-  void saysWhichInputFired() {
-    inputs.fired(0);
+  void saysWhichInputFiredFromItsWindow() {
+    inputs.fired(tradeWindow.view());
     assertThat(inputs.fired()).isEqualTo("trades");
 
-    inputs.fired(1);
+    inputs.fired(quoteWindow.view());
     assertThat(inputs.fired()).isEqualTo("quotes");
+  }
+
+  @Test
+  void theNamesAreTheModelsNotTheWindows() {
+    MutableModelInputs another =
+        new MutableModelInputs(new String[] {"last_trade"}, new Window<?>[] {tradeWindow.view()});
+
+    another.fired(tradeWindow.view());
+
+    assertThat(another.fired()).isEqualTo("last_trade");
+    assertThat(another.trades("last_trade")).isSameAs(inputs.trades("trades"));
+  }
+
+  @Test
+  void rejectsAWindowItDoesNotRead() {
+    Window<Trade> other = EventWindow.ofTrades(WindowDefinition.sliding(1)).view();
+
+    assertThatThrownBy(() -> inputs.fired(other))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not one of the model's inputs");
+  }
+
+  @Test
+  void needsOneNamePerWindow() {
+    assertThatThrownBy(() -> new MutableModelInputs(new String[] {"trades"}, new Window<?>[0]))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("1 names given for 0 windows");
   }
 
   @Test

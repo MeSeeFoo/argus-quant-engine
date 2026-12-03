@@ -1,0 +1,108 @@
+package com.argus.modelengine.application.runner;
+
+import com.argus.log.RateLimitedLog;
+import com.argus.modelengine.domain.model.AlertRule;
+import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.Indicator;
+import com.argus.modelengine.domain.model.Model;
+import com.argus.modelengine.domain.model.ModelOutput;
+import com.argus.modelengine.domain.model.MutableModelInputs;
+import com.argus.modelengine.domain.window.Window;
+import java.time.Duration;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Runs one deployed model on the evaluator thread: holds the inputs it reads, evaluates the model
+ * and returns what it produces, for the evaluator to publish. Each kind of model has its own
+ * runner, holding only what that kind needs, so the evaluator runs them all the same way. Not to be
+ * confused with {@link DeployedModel}, the domain's immutable record of a deployment, from which a
+ * runner is created.
+ *
+ * <p>Nothing a model throws leaves the runner, so one failing deployment never stops the others.
+ * Each runner logs its own failures, so one model that keeps throwing never hides another's.
+ * Evaluator thread only.
+ *
+ * @param <O> what the model produces: {@code IndicatorOutput} or {@code Alert}
+ */
+public abstract sealed class ModelRunner<O extends ModelOutput>
+    permits IndicatorRunner, AlertRuleRunner {
+
+  private static final Logger LOG = LoggerFactory.getLogger(ModelRunner.class);
+  // A broken model may throw on every event: the counters count them, the log samples them
+  private static final Duration FAILURE_LOG_INTERVAL = Duration.ofSeconds(10);
+
+  private final RateLimitedLog failureLog = new RateLimitedLog(LOG, FAILURE_LOG_INTERVAL);
+  private final String failureMessage;
+  private final RunnerCounters counters;
+
+  final MutableModelInputs inputs;
+
+  /**
+   * Creates the runner of a model with its inputs. Startup only.
+   *
+   * @param model the model, named in the failure log
+   * @param inputs its inputs, one per window
+   * @param counters where its failed evaluations are counted
+   */
+  ModelRunner(Model model, MutableModelInputs inputs, RunnerCounters counters) {
+    this.inputs = inputs;
+    this.counters = counters;
+    // The model's name until deployments have an id (#112)
+    this.failureMessage = "Model " + model.name() + " threw while evaluating";
+  }
+
+  /**
+   * Creates the runner of either kind of model. Startup only.
+   *
+   * @param deployed the deployed model, which already holds its output
+   * @param inputs its inputs, one per window
+   * @param counters where failed evaluations are counted
+   * @return the runner
+   */
+  public static ModelRunner<?> of(
+      DeployedModel deployed, MutableModelInputs inputs, RunnerCounters counters) {
+    return switch (deployed.model()) {
+      case Indicator indicator -> new IndicatorRunner(indicator, inputs, counters);
+      case AlertRule rule -> new AlertRuleRunner(rule, inputs, counters);
+    };
+  }
+
+  /**
+   * Updates the model's inputs with a window that fired, just before {@link #evaluate}: its inputs
+   * find which of them it is, and the model reads it as the one that fired. Evaluator thread.
+   * Allocation-free.
+   *
+   * @param fired the view of the window that fired, as appending to it returned it
+   * @throws IllegalArgumentException if the model has no input on that window
+   */
+  public void update(Window<?> fired) {
+    inputs.fired(fired);
+  }
+
+  /**
+   * Runs the model with its inputs. A model that throws is counted and logged, at most once per
+   * interval, and produces nothing: the event is not handled again. Never throws. Evaluator thread.
+   * Allocation-free if the model is and nothing is logged.
+   *
+   * @return what the model produced, valid until it is evaluated again; {@code null} if nothing, or
+   *     if it threw
+   */
+  public final @Nullable O evaluate() {
+    try {
+      return evaluateModel();
+    } catch (RuntimeException failure) {
+      failureLog.error(failureMessage, counters.countFailedEvaluation(), failure);
+      return null;
+    }
+  }
+
+  /**
+   * Runs the model, the way its kind needs. Evaluator thread.
+   *
+   * @return what the model produced, or {@code null} if nothing
+   * @throws RuntimeException whatever the model throws, which {@link #evaluate} counts and logs
+   */
+  abstract @Nullable O evaluateModel();
+}

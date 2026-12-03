@@ -26,14 +26,12 @@ class DomainAllocationTest {
   private static final long TOLERATED_BYTES = EVENTS / 100;
 
   private final TestEvents events = new TestEvents();
-  private final EventWindow<Trade> sliding =
-      EventWindow.ofTrades("trades", WindowDefinition.sliding(100));
+  private final EventWindow<Trade> sliding = EventWindow.ofTrades(WindowDefinition.sliding(100));
   private final EventWindow<Trade> slidingBy10 =
-      EventWindow.ofTrades("trades", WindowDefinition.sliding(100, 10));
-  private final EventWindow<Trade> tumbling =
-      EventWindow.ofTrades("trades", WindowDefinition.tumbling(50));
+      EventWindow.ofTrades(WindowDefinition.sliding(100, 10));
+  private final EventWindow<Trade> tumbling = EventWindow.ofTrades(WindowDefinition.tumbling(50));
   private final EventWindow<BestBidAsk> quotes =
-      EventWindow.ofBestBidAsks("quotes", WindowDefinition.tumbling(50));
+      EventWindow.ofBestBidAsks(WindowDefinition.tumbling(50));
   private final Deduplicator deduplicator = new Deduplicator(1);
   private final SequenceGapDetector gaps = new SequenceGapDetector();
   private final Instruments instruments =

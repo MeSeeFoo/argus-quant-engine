@@ -26,7 +26,7 @@ import java.util.List;
  * indicator never does. Used only on the evaluator thread; the engine reads it after each
  * evaluation.
  */
-public final class IndicatorOutput {
+public final class IndicatorOutput implements ModelOutput {
 
   /** A value the indicator did not set: it does not have enough data for it yet. */
   public static final long NO_VALUE = Long.MIN_VALUE;
@@ -41,7 +41,16 @@ public final class IndicatorOutput {
    * @param configuration the indicator's configuration, which names its outputs
    */
   IndicatorOutput(IndicatorConfiguration configuration) {
-    this.outputs = configuration.outputs();
+    this(configuration.outputs());
+  }
+
+  /**
+   * Creates the values of an indicator with these outputs, all {@link #NO_VALUE}.
+   *
+   * @param outputs the outputs the indicator declared, an immutable list
+   */
+  private IndicatorOutput(List<OutputDefinition> outputs) {
+    this.outputs = outputs;
     this.values = new long[outputs.size()];
     Arrays.fill(values, NO_VALUE);
   }
@@ -115,6 +124,7 @@ public final class IndicatorOutput {
    *
    * @return {@code true} if a value is set
    */
+  @Override
   public boolean hasValue() {
     for (long value : values) {
       if (value != NO_VALUE) {
@@ -133,6 +143,27 @@ public final class IndicatorOutput {
   public IndicatorOutput reset() {
     Arrays.fill(values, NO_VALUE);
     return this;
+  }
+
+  /**
+   * Creates empty values of the same indicator, to hold a copy of these ({@link OutputCopies}).
+   * Engine only, at startup.
+   *
+   * @return new values with the same outputs, all {@link #NO_VALUE}
+   */
+  IndicatorOutput emptyCopy() {
+    return new IndicatorOutput(outputs);
+  }
+
+  /**
+   * Overwrites these values with those of the same indicator, to keep a copy that is published
+   * again ({@link OutputCopies}). Engine only: package-private, so an indicator cannot. The outputs
+   * are the same immutable list, so only the values are copied. Allocation-free.
+   *
+   * @param source values of the same indicator
+   */
+  void copyFrom(IndicatorOutput source) {
+    System.arraycopy(source.values, 0, values, 0, values.length);
   }
 
   /**

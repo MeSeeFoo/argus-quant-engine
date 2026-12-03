@@ -44,7 +44,7 @@ public abstract non-sealed class AlertRule implements Model {
    * @throws IllegalStateException if the rule is not deployed, or returned another alert than its
    *     own
    */
-  public final @Nullable Alert run(ModelInputs inputs) {
+  public final @Nullable Alert resetAndEvaluate(ModelInputs inputs) {
     Alert own = alert();
     own.reset();
     Alert returned = evaluate(inputs);
@@ -75,7 +75,7 @@ public abstract non-sealed class AlertRule implements Model {
    *     holds, which makes hysteresis behave like {@link AlertMode#EDGE}
    */
   protected boolean cleared(ModelInputs inputs) {
-    return run(inputs) == null;
+    return resetAndEvaluate(inputs) == null;
   }
 
   /**

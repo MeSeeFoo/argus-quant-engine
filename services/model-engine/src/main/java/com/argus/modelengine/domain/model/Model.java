@@ -16,4 +16,12 @@ public sealed interface Model permits Indicator, AlertRule {
    * @return its configuration
    */
   ModelConfiguration modelConfiguration();
+
+  /**
+   * The model's name, which the engine uses in its logs to say which model failed or could not
+   * publish. Read once, when the model is deployed.
+   *
+   * @return the name, such as {@code "mid-price"}
+   */
+  String name();
 }

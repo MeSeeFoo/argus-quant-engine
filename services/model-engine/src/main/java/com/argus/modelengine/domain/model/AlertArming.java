@@ -43,9 +43,9 @@ public final class AlertArming {
   public @Nullable Alert evaluate(AlertRule rule, ModelInputs inputs) {
     @Nullable Alert publish = null;
     switch (mode) {
-      case LEVEL -> publish = rule.run(inputs);
+      case LEVEL -> publish = rule.resetAndEvaluate(inputs);
       case EDGE -> {
-        Alert holds = rule.run(inputs);
+        Alert holds = rule.resetAndEvaluate(inputs);
         if (holds == null) {
           armed = true;
         } else if (armed) {
@@ -55,7 +55,7 @@ public final class AlertArming {
       }
       case HYSTERESIS -> {
         if (armed) {
-          publish = rule.run(inputs);
+          publish = rule.resetAndEvaluate(inputs);
           armed = publish == null;
         } else {
           armed = rule.cleared(inputs);

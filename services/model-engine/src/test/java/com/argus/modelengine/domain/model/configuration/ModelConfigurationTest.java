@@ -5,6 +5,7 @@ import static com.argus.modelengine.domain.marketdata.MarketEventType.TRADE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.argus.modelengine.domain.model.configuration.ModelConfiguration.OutputPublishFailPolicy;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import java.util.ArrayList;
 import java.util.List;
@@ -113,12 +114,29 @@ class ModelConfigurationTest {
   }
 
   @Test
+  void dropsWhatFailsToPublishUnlessTheModelChoosesToRetry() {
+    IndicatorConfiguration.Builder builder =
+        IndicatorConfiguration.builder()
+            .input("trades", TRADE, EVERY_EVENT)
+            .output("last", "Last price");
+
+    assertThat(builder.build().outputPublishFailPolicy()).isEqualTo(OutputPublishFailPolicy.DROP);
+    assertThat(
+            builder
+                .outputPublishFailPolicy(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING)
+                .build()
+                .outputPublishFailPolicy())
+        .isEqualTo(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING);
+  }
+
+  @Test
   void copiesTheListsItIsGiven() {
     List<InputDefinition> inputs = new ArrayList<>();
     inputs.add(new InputDefinition("trades", TRADE, EVERY_EVENT));
     List<OutputDefinition> outputs = new ArrayList<>();
     outputs.add(new OutputDefinition("last", "Last price"));
-    IndicatorConfiguration configuration = new IndicatorConfiguration(inputs, outputs);
+    IndicatorConfiguration configuration =
+        new IndicatorConfiguration(inputs, outputs, OutputPublishFailPolicy.DROP);
 
     inputs.clear();
     outputs.clear();

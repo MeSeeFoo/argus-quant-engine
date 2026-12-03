@@ -18,11 +18,15 @@ public final class AlertRuleConfiguration extends ModelConfiguration {
    * @param inputs the rule's inputs, at least one, with unique names
    * @param alert the one alert it raises
    * @param mode how the engine raises it
+   * @param outputPublishFailPolicy what the engine does with an output it fails to publish
    * @throws IllegalArgumentException if there is no input, or two share a name
    */
   public AlertRuleConfiguration(
-      List<InputDefinition> inputs, OutputDefinition alert, AlertMode mode) {
-    super(inputs, List.of(alert));
+      List<InputDefinition> inputs,
+      OutputDefinition alert,
+      AlertMode mode,
+      OutputPublishFailPolicy outputPublishFailPolicy) {
+    super(inputs, List.of(alert), outputPublishFailPolicy);
     this.mode = mode;
   }
 
@@ -54,7 +58,8 @@ public final class AlertRuleConfiguration extends ModelConfiguration {
   }
 
   /** Builds an {@link AlertRuleConfiguration}. Not thread-safe; used once, at registration. */
-  public static final class Builder extends ModelConfiguration.Builder<Builder> {
+  public static final class Builder
+      extends ModelConfiguration.Builder<Builder, AlertRuleConfiguration> {
 
     private @Nullable OutputDefinition alert = null;
     private AlertMode mode = AlertMode.EDGE;
@@ -83,18 +88,12 @@ public final class AlertRuleConfiguration extends ModelConfiguration {
       return this;
     }
 
-    /**
-     * Builds the configuration with what was declared so far.
-     *
-     * @return the configuration
-     * @throws IllegalArgumentException if there is no input, two share a name, or no alert was
-     *     declared
-     */
+    @Override
     public AlertRuleConfiguration build() {
       if (alert == null) {
         throw new IllegalArgumentException("an alert rule needs its alert");
       }
-      return new AlertRuleConfiguration(inputs, alert, mode);
+      return new AlertRuleConfiguration(inputs, alert, mode, outputPublishFailPolicy);
     }
 
     @Override

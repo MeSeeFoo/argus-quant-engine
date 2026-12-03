@@ -23,6 +23,9 @@ argus:
     # What a full ring drops: drop-oldest (the evaluator skips its backlog, so fresh data flows at
     # once) or drop-newest (the event that does not fit is dropped, the ring keeps what it holds)
     backpressure: drop-oldest
+    # Outputs each deployment keeps per publisher when its model retries what it fails to publish
+    # (RETRY_WITH_NEXT_PUBLISHING); the oldest is dropped when full. Models that DROP keep none
+    output-retry-buffer-size: 64
 
     # Inbound adapter: the gateway's fast path over Aeron
     aeron:

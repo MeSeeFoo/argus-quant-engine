@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
  */
 class AlertArmingTest {
 
-  private final ModelInputs inputs = new MutableModelInputs(new Window<?>[0]);
+  private final ModelInputs inputs = new MutableModelInputs(new String[0], new Window<?>[0]);
 
   @Test
   void levelRaisesOnEveryEvaluationWhereTheConditionHolds() {
@@ -63,7 +63,7 @@ class AlertArmingTest {
               }
             });
 
-    assertThatThrownBy(() -> rule.run(inputs))
+    assertThatThrownBy(() -> rule.resetAndEvaluate(inputs))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("its own alert()");
   }
@@ -111,6 +111,11 @@ class AlertArmingTest {
     @Override
     public AlertRuleConfiguration modelConfiguration() {
       return configuration;
+    }
+
+    @Override
+    public String name() {
+      return "scripted";
     }
 
     @Override
