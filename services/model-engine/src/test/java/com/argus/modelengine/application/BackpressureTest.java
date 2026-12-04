@@ -121,7 +121,8 @@ class BackpressureTest {
   }
 
   private Evaluator evaluator(MarketDataService reader) {
-    DeployedModel deployed = DeployedModel.deploy(model, Map.of("trades", SAN), instruments);
+    DeployedModel deployed =
+        DeployedModel.deploy(model, Map.of("trades", SAN), Map.of(), instruments);
     return new Evaluator(
         reader.newPoller(),
         reader.ringOverflowMechanism(),

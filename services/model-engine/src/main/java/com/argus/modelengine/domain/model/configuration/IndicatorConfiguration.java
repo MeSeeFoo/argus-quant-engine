@@ -11,18 +11,20 @@ import java.util.List;
 public final class IndicatorConfiguration extends ModelConfiguration {
 
   /**
-   * Copies the inputs and the values and checks them.
+   * Copies the inputs, the values and the parameters and checks them.
    *
    * @param inputs the indicator's inputs, at least one, with unique names
    * @param outputs its values, at least one, with unique names, in publishing order
+   * @param parameters its parameters, with unique names; may be empty
    * @param outputPublishFailPolicy what the engine does with an output it fails to publish
    * @throws IllegalArgumentException if there is no input or no value, or two share a name
    */
   public IndicatorConfiguration(
       List<InputDefinition> inputs,
       List<OutputDefinition> outputs,
+      List<ParameterDefinition> parameters,
       OutputPublishFailPolicy outputPublishFailPolicy) {
-    super(inputs, outputs, outputPublishFailPolicy);
+    super(inputs, outputs, parameters, outputPublishFailPolicy);
     if (outputs().isEmpty()) {
       throw new IllegalArgumentException("an indicator needs at least one output");
     }
@@ -62,7 +64,7 @@ public final class IndicatorConfiguration extends ModelConfiguration {
 
     @Override
     public IndicatorConfiguration build() {
-      return new IndicatorConfiguration(inputs, outputs, outputPublishFailPolicy);
+      return new IndicatorConfiguration(inputs, outputs, parameters, outputPublishFailPolicy);
     }
 
     @Override

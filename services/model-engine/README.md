@@ -15,7 +15,7 @@ com.argus.modelengine
 │   ├── marketdata           MarketEvent, Trade, BestBidAsk (read-only views), MutableTrade, MutableBestBidAsk (their reused objects), AggressorSide, MarketEventType
 │   ├── feed                 Deduplicator, SequenceGapDetector: the reader's checks, which decide and leave the counting to the application
 │   ├── window               EventWindow (SlidingWindow, TumblingWindow), Window (the view models read), WindowDefinition
-│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions and OutputDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, DeployedModel and DeployedInput (a model bound to instruments)
+│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), DeployedModel and DeployedInput (a model bound to instruments and parameters)
 ├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
 │   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
@@ -224,6 +224,7 @@ Nothing a model throws leaves its runner: `ModelRunner.evaluate` catches it, cou
 ```java
 IndicatorConfiguration.builder()
     .input("quotes", MarketEventType.BEST_BID_ASK, WindowDefinition.tumbling(100))
+    .integerParameter("levels", 1, 10, 1)
     .output("mid", "Mid price of the last update of each slice")
     .build();
 ```
@@ -236,9 +237,27 @@ deployments:
     model: model-z
     instruments:
       quotes: EUREX:SAN   # input name -> instrument
+    parameters:
+      levels: 3           # parameter name -> value; one left out takes its default
 ```
 
 Two inputs on the same instrument, such as a model's trades and top of book, are each bound to it.
+
+**Parameters.** A model also declares its parameters: numbers each deployment may set, within the range the model allows, such as an SMA's period or an alert's price limit ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md), [ADR 0025](../../docs/adr/0025-model-promotion-across-environments.md)).
+
+```java
+AlertRuleConfiguration.builder()
+    .input("trades", MarketEventType.TRADE, WindowDefinition.sliding(1))
+    .integerParameter("period", 1, 1_000, 20)                                   // min, max, default
+    .decimalParameter("limit", BigDecimal.ZERO, new BigDecimal("1000000"), new BigDecimal("100"))
+    .alert("above_limit", "A trade above the limit", AlertMode.EDGE)
+    .build();
+```
+
+- **Two types.** `INTEGER` holds a whole number; `DECIMAL` an exact `Decimal64` mantissa, like the outputs: a value with more than 8 decimals is refused, never rounded.
+- **Checked when the model is deployed.** [`DeployedModel.deploy`](src/main/java/com/argus/modelengine/domain/model/DeployedModel.java) takes the deployment's values by name; one left out takes its default. An unknown name, a value of the wrong type or one outside its range fails at startup with a message such as `parameter 'period' is 5000, outside 1..1000`, so a model never sees a value it does not allow.
+- **Read once.** The engine then calls the model's `configure(ModelParameters)`, before any evaluation. A model with parameters overrides it and keeps what it needs in its own fields, so evaluating never looks a parameter up by name; the default does nothing. `DeployedModel` keeps the resolved [`ModelParameters`](src/main/java/com/argus/modelengine/domain/model/ModelParameters.java), which print as `period=20, limit=100` for the logs.
+- **Fixed for the life of the process.** Changing them on a live deployment, within the same ranges, comes with the BFF in Phase 6.
 
 **Windows.** A model declares them, per instrument and kind of event, by number of events.
 

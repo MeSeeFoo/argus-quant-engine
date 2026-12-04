@@ -304,7 +304,7 @@ class EvaluatorTest {
   }
 
   private DeployedModel deploy(Model model, Map<String, Instrument> bindings) {
-    return DeployedModel.deploy(model, bindings, instruments);
+    return DeployedModel.deploy(model, bindings, Map.of(), instruments);
   }
 
   private void publishTrade(int instrumentId) {

@@ -188,7 +188,8 @@ class PublisherServiceTest {
         new PublisherService(
             List.of(), List.of(values -> up[0] && received.add(values.valueMantissa(0))), 4);
     Values model = new Values(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING);
-    DeployedModel deployed = DeployedModel.deploy(model, Map.of("trades", SAN), INSTRUMENTS);
+    DeployedModel deployed =
+        DeployedModel.deploy(model, Map.of("trades", SAN), Map.of(), INSTRUMENTS);
     service.register(deployed);
     IndicatorOutput output = (IndicatorOutput) deployed.output();
 
@@ -223,7 +224,7 @@ class PublisherServiceTest {
   private static DeployedModel registered(
       PublisherService service, OutputPublishFailPolicy policy) {
     DeployedModel deployed =
-        DeployedModel.deploy(new Rule(policy), Map.of("trades", SAN), INSTRUMENTS);
+        DeployedModel.deploy(new Rule(policy), Map.of("trades", SAN), Map.of(), INSTRUMENTS);
     service.register(deployed);
     return deployed;
   }

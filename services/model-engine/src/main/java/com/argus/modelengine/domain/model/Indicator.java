@@ -63,6 +63,15 @@ public abstract non-sealed class Indicator implements Model {
   protected abstract @Nullable IndicatorOutput evaluate(ModelInputs inputs);
 
   /**
+   * Reads the deployment's parameters, once, when the indicator is deployed and before any
+   * evaluation. An indicator with parameters overrides it and keeps their values in its own fields,
+   * so evaluating never looks them up by name. Does nothing by default.
+   *
+   * @param parameters the deployment's values, within the ranges the indicator declares
+   */
+  protected void configure(ModelParameters parameters) {}
+
+  /**
    * The deployment's values, all {@link IndicatorOutput#NO_VALUE} at the start of each evaluation.
    *
    * @return them

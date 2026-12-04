@@ -1,9 +1,9 @@
 package com.argus.modelengine.domain.model.configuration;
 
 /**
- * The style of every name a model declares, for its inputs and its outputs: a lowercase letter,
- * then lowercase letters, digits or underscores (PEP 8 style, as in the Python SDK). Checked once,
- * when the model is registered.
+ * The style of every name a model declares, for its inputs, outputs and parameters: a lowercase
+ * letter, then lowercase letters, digits or underscores (PEP 8 style, as in the Python SDK).
+ * Checked once, when the model is registered.
  */
 final class NamingConvention {
 

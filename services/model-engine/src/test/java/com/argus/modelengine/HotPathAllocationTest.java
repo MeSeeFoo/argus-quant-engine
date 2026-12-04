@@ -121,7 +121,10 @@ class HotPathAllocationTest {
     reader = new AeronMarketDataSource(subscription, instruments, service).agent();
     DeployedModel deployed =
         DeployedModel.deploy(
-            model, Map.of("trades", instruments.get(0), "quotes", instruments.get(0)), instruments);
+            model,
+            Map.of("trades", instruments.get(0), "quotes", instruments.get(0)),
+            Map.of(),
+            instruments);
     evaluator =
         new Evaluator(
             service.newPoller(),

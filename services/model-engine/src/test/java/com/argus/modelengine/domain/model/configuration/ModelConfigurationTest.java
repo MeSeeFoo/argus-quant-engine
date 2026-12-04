@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.argus.modelengine.domain.model.configuration.ModelConfiguration.OutputPublishFailPolicy;
 import com.argus.modelengine.domain.window.WindowDefinition;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -135,14 +136,94 @@ class ModelConfigurationTest {
     inputs.add(new InputDefinition("trades", TRADE, EVERY_EVENT));
     List<OutputDefinition> outputs = new ArrayList<>();
     outputs.add(new OutputDefinition("last", "Last price"));
+    List<ParameterDefinition> parameters = new ArrayList<>();
+    parameters.add(ParameterDefinition.integer("period", 1, 100, 10));
     IndicatorConfiguration configuration =
-        new IndicatorConfiguration(inputs, outputs, OutputPublishFailPolicy.DROP);
+        new IndicatorConfiguration(inputs, outputs, parameters, OutputPublishFailPolicy.DROP);
 
     inputs.clear();
     outputs.clear();
+    parameters.clear();
 
     assertThat(configuration.inputs()).hasSize(1);
     assertThat(configuration.outputs()).hasSize(1);
+    assertThat(configuration.parameters()).hasSize(1);
+  }
+
+  @Test
+  void declaresParametersInOrderWithTheirRanges() {
+    AlertRuleConfiguration rule =
+        AlertRuleConfiguration.builder()
+            .input("trades", TRADE, EVERY_EVENT)
+            .integerParameter("period", 1, 1_000, 20)
+            .decimalParameter(
+                "limit", new BigDecimal("0.5"), new BigDecimal("1000"), new BigDecimal("100.25"))
+            .alert("big_trade", "A trade above the limit", AlertMode.EDGE)
+            .build();
+
+    assertThat(rule.parameters())
+        .containsExactly(
+            new ParameterDefinition("period", ParameterDefinition.Type.INTEGER, 1, 1_000, 20),
+            new ParameterDefinition(
+                "limit",
+                ParameterDefinition.Type.DECIMAL,
+                50_000_000L,
+                100_000_000_000L,
+                10_025_000_000L));
+  }
+
+  @Test
+  void aModelMayHaveNoParameters() {
+    IndicatorConfiguration indicator =
+        IndicatorConfiguration.builder()
+            .input("trades", TRADE, EVERY_EVENT)
+            .output("last", "Last price")
+            .build();
+
+    assertThat(indicator.parameters()).isEmpty();
+  }
+
+  @Test
+  void rejectsTwoParametersWithTheSameName() {
+    IndicatorConfiguration.Builder builder =
+        IndicatorConfiguration.builder()
+            .input("trades", TRADE, EVERY_EVENT)
+            .output("last", "Last price")
+            .integerParameter("period", 1, 10, 5)
+            .integerParameter("period", 1, 20, 5);
+
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("two parameters are named 'period'");
+  }
+
+  @Test
+  void rejectsAParameterWithAnEmptyRangeOrADefaultOutsideIt() {
+    assertThatThrownBy(() -> ParameterDefinition.integer("period", 10, 1, 5))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("parameter 'period' has an empty range: 10..1");
+    assertThatThrownBy(() -> ParameterDefinition.integer("period", 1, 10, 50))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("parameter 'period' has a default of 50, outside 1..10");
+    assertThatThrownBy(
+            () ->
+                ParameterDefinition.decimal(
+                    "limit", BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("0.001")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("parameter 'limit' has a default of 0.001, outside 1..10");
+  }
+
+  @Test
+  void rejectsADecimalParameterThatDoesNotFitADecimal64() {
+    assertThatThrownBy(
+            () ->
+                ParameterDefinition.decimal(
+                    "limit", BigDecimal.ZERO, new BigDecimal("1e20"), BigDecimal.ONE))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("parameter 'limit' cannot be 100000000000000000000");
+    assertThatThrownBy(() -> ParameterDefinition.integer("Period", 1, 10, 5))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("parameter name");
   }
 
   @Test

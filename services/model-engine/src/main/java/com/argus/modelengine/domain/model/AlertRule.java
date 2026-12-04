@@ -79,6 +79,15 @@ public abstract non-sealed class AlertRule implements Model {
   }
 
   /**
+   * Reads the deployment's parameters, once, when the rule is deployed and before any evaluation. A
+   * rule with parameters overrides it and keeps their values in its own fields, so evaluating never
+   * looks them up by name. Does nothing by default.
+   *
+   * @param parameters the deployment's values, within the ranges the rule declares
+   */
+  protected void configure(ModelParameters parameters) {}
+
+  /**
    * The deployment's alert, lowered at the start of each evaluation.
    *
    * @return it
