@@ -24,6 +24,7 @@ class DeployedModelTest {
   private static final Instrument SAN = Instrument.parse("EUREX:SAN");
   private static final Instrument BBV = Instrument.parse("EUREX:BBV");
   private static final Instruments ENGINE_INSTRUMENTS = new Instruments(List.of(SAN, BBV));
+  private static final DeploymentId ID = new DeploymentId(1, 1);
   private static final Map<String, BigDecimal> NO_PARAMETERS = Map.of();
   // What deploy resolves for a model without parameters
   private static final ModelParameters NONE = ModelParameters.resolve(List.of(), NO_PARAMETERS);
@@ -33,7 +34,7 @@ class DeployedModelTest {
     ModelY y = new ModelY();
 
     DeployedModel.deploy(
-        y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+        ID, y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThat(y.output().size()).isEqualTo(2);
     assertThat(y.output().valueMantissa(0)).isEqualTo(IndicatorOutput.NO_VALUE);
@@ -44,7 +45,7 @@ class DeployedModelTest {
   void givesARuleItsAlert() {
     Rule rule = new Rule();
 
-    DeployedModel.deploy(rule, Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+    DeployedModel.deploy(ID, rule, Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThat(rule.alert().raised()).isFalse();
   }
@@ -63,12 +64,12 @@ class DeployedModelTest {
   void aModelObjectServesOneDeployment() {
     ModelY y = new ModelY();
     DeployedModel.deploy(
-        y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+        ID, y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    y, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS))
+                    ID, y, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("one per deployment");
   }
@@ -80,10 +81,10 @@ class DeployedModelTest {
 
     DeployedModel san =
         DeployedModel.deploy(
-            onSan, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+            ID, onSan, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
     DeployedModel bbv =
         DeployedModel.deploy(
-            onBbv, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+            ID, onBbv, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThat(san.inputs().get(0).instrumentId()).isZero();
     assertThat(bbv.inputs().get(0).instrumentId()).isEqualTo(1);
@@ -95,11 +96,12 @@ class DeployedModelTest {
     ModelY y = new ModelY();
     Map<String, Instrument> onlyTrades = Map.of("trades", SAN);
 
-    assertThatThrownBy(() -> DeployedModel.deploy(y, onlyTrades, NO_PARAMETERS, ENGINE_INSTRUMENTS))
+    assertThatThrownBy(
+            () -> DeployedModel.deploy(ID, y, onlyTrades, NO_PARAMETERS, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class);
 
     DeployedModel.deploy(
-        y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+        ID, y, Map.of("trades", SAN, "quotes", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
     assertThat(y.output()).isNotNull();
   }
 
@@ -109,8 +111,9 @@ class DeployedModelTest {
 
     DeployedModel deployed =
         DeployedModel.deploy(
-            y, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+            ID, y, Map.of("trades", BBV, "quotes", BBV), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
+    assertThat(deployed.id()).isEqualTo(ID);
     assertThat(deployed.model()).isSameAs(y);
     assertThat(deployed.inputs()).hasSize(2);
     assertThat(deployed.inputs().get(0).name()).isEqualTo("trades");
@@ -125,7 +128,7 @@ class DeployedModelTest {
   void itsInputsCannotChange() {
     InputDefinition definition = new InputDefinition("trades", TRADE, WindowDefinition.sliding(1));
     List<DeployedInput> inputs = new ArrayList<>(List.of(new DeployedInput(definition, SAN, 0)));
-    DeployedModel deployed = new DeployedModel(new ModelY(), inputs, NONE);
+    DeployedModel deployed = new DeployedModel(ID, new ModelY(), inputs, NONE);
 
     inputs.clear();
 
@@ -136,7 +139,7 @@ class DeployedModelTest {
 
   @Test
   void aDeployedModelNeedsAnInput() {
-    assertThatThrownBy(() -> new DeployedModel(new ModelY(), List.of(), NONE))
+    assertThatThrownBy(() -> new DeployedModel(ID, new ModelY(), List.of(), NONE))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -145,7 +148,7 @@ class DeployedModelTest {
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new ModelY(), Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS))
+                    ID, new ModelY(), Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("no instrument for input 'quotes'");
   }
@@ -156,7 +159,8 @@ class DeployedModelTest {
 
     assertThatThrownBy(
             () ->
-                DeployedModel.deploy(new ModelY(), instruments, NO_PARAMETERS, ENGINE_INSTRUMENTS))
+                DeployedModel.deploy(
+                    ID, new ModelY(), instruments, NO_PARAMETERS, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("volume");
   }
@@ -168,7 +172,8 @@ class DeployedModelTest {
 
     assertThatThrownBy(
             () ->
-                DeployedModel.deploy(new ModelY(), instruments, NO_PARAMETERS, ENGINE_INSTRUMENTS))
+                DeployedModel.deploy(
+                    ID, new ModelY(), instruments, NO_PARAMETERS, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("BLOOM:TEF");
   }
@@ -180,7 +185,7 @@ class DeployedModelTest {
     List<DeployedInput> sameWindow =
         List.of(new DeployedInput(last, SAN, 0), new DeployedInput(recent, SAN, 0));
 
-    assertThatThrownBy(() -> new DeployedModel(new ModelY(), sameWindow, NONE))
+    assertThatThrownBy(() -> new DeployedModel(ID, new ModelY(), sameWindow, NONE))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("'last' and 'recent' read the same window of EUREX:SAN");
   }
@@ -192,6 +197,7 @@ class DeployedModelTest {
 
     DeployedModel deployed =
         new DeployedModel(
+            ID,
             new ModelY(),
             List.of(
                 new DeployedInput(last, SAN, 0),
@@ -208,6 +214,7 @@ class DeployedModelTest {
 
     DeployedModel deployed =
         DeployedModel.deploy(
+            ID,
             limits,
             Map.of("trades", SAN),
             Map.of("period", new BigDecimal("50"), "limit", new BigDecimal("101.25")),
@@ -223,7 +230,7 @@ class DeployedModelTest {
   void aParameterLeftOutTakesItsDefault() {
     Limits limits = new Limits();
 
-    DeployedModel.deploy(limits, Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+    DeployedModel.deploy(ID, limits, Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThat(limits.period).isEqualTo(20);
     assertThat(limits.limitMantissa).isEqualTo(10_000_000_000L);
@@ -236,9 +243,10 @@ class DeployedModelTest {
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new Limits(), Map.of("trades", SAN), tooLong, ENGINE_INSTRUMENTS))
+                    ID, new Limits(), Map.of("trades", SAN), tooLong, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("parameter 'period' is 5000, outside 1..1000");
+        .as("the message says which deployment is wrong")
+        .hasMessage("deployment 1 (revision 1): parameter 'period' is 5000, outside 1..1000");
   }
 
   @Test
@@ -249,13 +257,13 @@ class DeployedModelTest {
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new Limits(), Map.of("trades", SAN), withDecimals, ENGINE_INSTRUMENTS))
+                    ID, new Limits(), Map.of("trades", SAN), withDecimals, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("parameter 'period' cannot be 20.5: it takes whole numbers");
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new Limits(), Map.of("trades", SAN), tooPrecise, ENGINE_INSTRUMENTS))
+                    ID, new Limits(), Map.of("trades", SAN), tooPrecise, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("cannot be 100.123456789: it takes up to 8 decimals");
   }
@@ -267,7 +275,7 @@ class DeployedModelTest {
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new Limits(), Map.of("trades", SAN), unknown, ENGINE_INSTRUMENTS))
+                    ID, new Limits(), Map.of("trades", SAN), unknown, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("parameters the model does not declare: [periods]");
   }
@@ -276,7 +284,7 @@ class DeployedModelTest {
   void aModelReadsAParameterOnlyAsItsType() {
     DeployedModel deployed =
         DeployedModel.deploy(
-            new Limits(), Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
+            ID, new Limits(), Map.of("trades", SAN), NO_PARAMETERS, ENGINE_INSTRUMENTS);
 
     assertThatThrownBy(() -> deployed.parameters().decimalMantissa("period"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -284,6 +292,31 @@ class DeployedModelTest {
     assertThatThrownBy(() -> deployed.parameters().integer("volume"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("no parameter 'volume'");
+  }
+
+  @Test
+  void aDeploymentFailingOnItsInstrumentsSaysWhichOneItIs() {
+    assertThatThrownBy(
+            () ->
+                DeployedModel.deploy(
+                    new DeploymentId(42, 3),
+                    new ModelY(),
+                    Map.of("trades", SAN),
+                    NO_PARAMETERS,
+                    ENGINE_INSTRUMENTS))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("deployment 42 (revision 3): no instrument for input 'quotes'");
+  }
+
+  @Test
+  void aDeploymentIdAndRevisionStartAtOne() {
+    assertThat(new DeploymentId(42, 3)).hasToString("deployment 42 (revision 3)");
+    assertThatThrownBy(() -> new DeploymentId(0, 1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("a deployment id must be at least 1, was 0");
+    assertThatThrownBy(() -> new DeploymentId(42, 0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the revision of deployment 42 must be at least 1, was 0");
   }
 
   @Test

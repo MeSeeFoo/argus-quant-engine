@@ -3,6 +3,7 @@ package com.argus.modelengine.application.runner;
 import com.argus.log.RateLimitedLog;
 import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.Model;
 import com.argus.modelengine.domain.model.ModelOutput;
@@ -42,15 +43,15 @@ public abstract sealed class ModelRunner<O extends ModelOutput>
   /**
    * Creates the runner of a model with its inputs. Startup only.
    *
-   * @param model the model, named in the failure log
+   * @param id the deployment, named in the failure log
+   * @param model its model, named in the failure log too
    * @param inputs its inputs, one per window
    * @param counters where its failed evaluations are counted
    */
-  ModelRunner(Model model, MutableModelInputs inputs, RunnerCounters counters) {
+  ModelRunner(DeploymentId id, Model model, MutableModelInputs inputs, RunnerCounters counters) {
     this.inputs = inputs;
     this.counters = counters;
-    // The model's name until deployments have an id (#112)
-    this.failureMessage = "Model " + model.name() + " threw while evaluating";
+    this.failureMessage = "Model " + model.name() + " of " + id + " threw while evaluating";
   }
 
   /**
@@ -64,8 +65,8 @@ public abstract sealed class ModelRunner<O extends ModelOutput>
   public static ModelRunner<?> of(
       DeployedModel deployed, MutableModelInputs inputs, RunnerCounters counters) {
     return switch (deployed.model()) {
-      case Indicator indicator -> new IndicatorRunner(indicator, inputs, counters);
-      case AlertRule rule -> new AlertRuleRunner(rule, inputs, counters);
+      case Indicator indicator -> new IndicatorRunner(deployed.id(), indicator, inputs, counters);
+      case AlertRule rule -> new AlertRuleRunner(deployed.id(), rule, inputs, counters);
     };
   }
 

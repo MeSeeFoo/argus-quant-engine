@@ -3,6 +3,7 @@ package com.argus.modelengine.application.runner;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.AlertArming;
 import com.argus.modelengine.domain.model.AlertRule;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.MutableModelInputs;
 import org.jspecify.annotations.Nullable;
 
@@ -18,12 +19,14 @@ final class AlertRuleRunner extends ModelRunner<Alert> {
   /**
    * Creates the runner, armed. Startup only.
    *
+   * @param id the deployment
    * @param rule the rule, which holds the alert the engine allocated for it
    * @param inputs its inputs
    * @param counters where its failed evaluations are counted
    */
-  AlertRuleRunner(AlertRule rule, MutableModelInputs inputs, RunnerCounters counters) {
-    super(rule, inputs, counters);
+  AlertRuleRunner(
+      DeploymentId id, AlertRule rule, MutableModelInputs inputs, RunnerCounters counters) {
+    super(id, rule, inputs, counters);
     this.rule = rule;
     this.arming = new AlertArming(rule.modelConfiguration().mode());
   }

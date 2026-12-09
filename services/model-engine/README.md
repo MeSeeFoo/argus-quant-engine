@@ -15,7 +15,7 @@ com.argus.modelengine
 │   ├── marketdata           MarketEvent, Trade, BestBidAsk (read-only views), MutableTrade, MutableBestBidAsk (their reused objects), AggressorSide, MarketEventType
 │   ├── feed                 Deduplicator, SequenceGapDetector: the reader's checks, which decide and leave the counting to the application
 │   ├── window               EventWindow (SlidingWindow, TumblingWindow), Window (the view models read), WindowDefinition
-│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), DeployedModel and DeployedInput (a model bound to instruments and parameters)
+│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), DeploymentId (which deployment, and its revision), DeployedModel and DeployedInput (a model bound to instruments and parameters)
 ├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
 │   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
@@ -233,13 +233,16 @@ And a deployment of it, from configuration until the UI can create them (#112):
 
 ```yaml
 deployments:
-  - id: 1
+  - id: 1                 # unique in the engine, for the deployment's whole life
+    revision: 1           # goes up each time its model version or parameters change
     model: model-z
     instruments:
       quotes: EUREX:SAN   # input name -> instrument
     parameters:
       levels: 3           # parameter name -> value; one left out takes its default
 ```
+
+**Deployment identity.** Every deployment has a [`DeploymentId`](src/main/java/com/argus/modelengine/domain/model/DeploymentId.java): its id, which stays for its whole life, and its revision, which goes up each time its model version or parameters change ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md)). Every output carries both, as the contracts' `deploymentId` and `deploymentRevision`, so any output can be traced to the code and parameters that produced it; the id is also the Kafka key of the outputs. Both start at 1, two deployments with the same id fail at startup, and every message about a deployment names it, such as `deployment 42 (revision 3): parameter 'period' is 5000, outside 1..1000`. Until the deployments topic of Phase 3, the configuration says which revision a deployment is.
 
 Two inputs on the same instrument, such as a model's trades and top of book, are each bound to it.
 

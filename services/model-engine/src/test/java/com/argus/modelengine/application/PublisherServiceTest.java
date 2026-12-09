@@ -10,6 +10,7 @@ import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
@@ -32,6 +33,7 @@ class PublisherServiceTest {
 
   private static final Instrument SAN = Instrument.parse("EUREX:SAN");
   private static final Instruments INSTRUMENTS = new Instruments(List.of(SAN));
+  private static final DeploymentId ID = new DeploymentId(1, 1);
 
   private final Transport aeron = new Transport();
   private final Transport kafka = new Transport();
@@ -189,7 +191,7 @@ class PublisherServiceTest {
             List.of(), List.of(values -> up[0] && received.add(values.valueMantissa(0))), 4);
     Values model = new Values(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING);
     DeployedModel deployed =
-        DeployedModel.deploy(model, Map.of("trades", SAN), Map.of(), INSTRUMENTS);
+        DeployedModel.deploy(ID, model, Map.of("trades", SAN), Map.of(), INSTRUMENTS);
     service.register(deployed);
     IndicatorOutput output = (IndicatorOutput) deployed.output();
 
@@ -211,7 +213,7 @@ class PublisherServiceTest {
         .hasMessageContaining("not registered");
     assertThatThrownBy(() -> service.register(deployed))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("already registered");
+        .hasMessage("deployment 1 (revision 1) is already registered");
   }
 
   @Test
@@ -224,7 +226,7 @@ class PublisherServiceTest {
   private static DeployedModel registered(
       PublisherService service, OutputPublishFailPolicy policy) {
     DeployedModel deployed =
-        DeployedModel.deploy(new Rule(policy), Map.of("trades", SAN), Map.of(), INSTRUMENTS);
+        DeployedModel.deploy(ID, new Rule(policy), Map.of("trades", SAN), Map.of(), INSTRUMENTS);
     service.register(deployed);
     return deployed;
   }

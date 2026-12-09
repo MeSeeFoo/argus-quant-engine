@@ -9,17 +9,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A model bound to its instruments and parameters, as the engine runs it (ADR 0014): each input the
- * model declared, joined with the instrument the deployment chose, and the value of each of its
- * parameters. The same model may be deployed several times, each with a model object of its own,
- * since the object holds the deployment's outputs, parameters and state. Created at startup with
- * {@link #deploy}. Immutable.
+ * A model bound to its instruments and parameters, as the engine runs it (ADR 0014): which
+ * deployment it is, each input the model declared, joined with the instrument the deployment chose,
+ * and the value of each of its parameters. The same model may be deployed several times, each with
+ * an id and a model object of its own, since the object holds the deployment's outputs, parameters
+ * and state. Created at startup with {@link #deploy}. Immutable.
  *
+ * @param id which deployment it is, and its revision
  * @param model the model to evaluate
  * @param inputs its inputs, in the order the model declared them, at least one
  * @param parameters the values of its parameters, checked against the ranges it declares
  */
-public record DeployedModel(Model model, List<DeployedInput> inputs, ModelParameters parameters) {
+public record DeployedModel(
+    DeploymentId id, Model model, List<DeployedInput> inputs, ModelParameters parameters) {
 
   /**
    * Copies the inputs, so the record stays immutable, and checks them.
@@ -54,6 +56,8 @@ public record DeployedModel(Model model, List<DeployedInput> inputs, ModelParame
    * declares. Then it allocates the deployment's outputs and gives them to the model, and lets the
    * model read its parameters. Startup only.
    *
+   * @param id which deployment it is, and its revision: every message of a deployment that fails
+   *     starts with it
    * @param model the model, an object no other deployment uses
    * @param instruments the deployment's choice: the instrument of each input, by input name
    * @param parameters the deployment's values, by parameter name; a parameter left out takes its
@@ -66,6 +70,47 @@ public record DeployedModel(Model model, List<DeployedInput> inputs, ModelParame
    * @throws IllegalStateException if the model object is already deployed
    */
   public static DeployedModel deploy(
+      DeploymentId id,
+      Model model,
+      Map<String, Instrument> instruments,
+      Map<String, BigDecimal> parameters,
+      Instruments engineInstruments) {
+    try {
+      return bindAndDeploy(id, model, instruments, parameters, engineInstruments);
+    } catch (IllegalArgumentException invalid) {
+      // Startup reads many deployments: the message says which one is wrong
+      throw new IllegalArgumentException(id + ": " + invalid.getMessage(), invalid);
+    }
+  }
+
+  /**
+   * The output the engine allocated for this deployment, the one object its model returns every
+   * time: what the engine publishes, and how it recognises the deployment when it does.
+   *
+   * @return the indicator's values or the rule's alert
+   * @throws IllegalStateException if the model was not deployed with {@link #deploy}
+   */
+  public ModelOutput output() {
+    return switch (model) {
+      case Indicator indicator -> indicator.output();
+      case AlertRule rule -> rule.alert();
+    };
+  }
+
+  /**
+   * What {@link #deploy} does, before it adds the deployment to a message about what is wrong.
+   *
+   * @param id which deployment it is
+   * @param model the model
+   * @param instruments the instrument of each input, by input name
+   * @param parameters the deployment's values, by parameter name
+   * @param engineInstruments the instruments the engine handles
+   * @return the deployed model
+   * @throws IllegalArgumentException if the deployment is not valid, as {@link #deploy} says
+   * @throws IllegalStateException if the model object is already deployed
+   */
+  private static DeployedModel bindAndDeploy(
+      DeploymentId id,
       Model model,
       Map<String, Instrument> instruments,
       Map<String, BigDecimal> parameters,
@@ -93,6 +138,8 @@ public record DeployedModel(Model model, List<DeployedInput> inputs, ModelParame
     }
     ModelParameters values =
         ModelParameters.resolve(model.modelConfiguration().parameters(), parameters);
+    // Checks that no two inputs read the same window
+    DeployedModel deployedModel = new DeployedModel(id, model, deployed, values);
     // Only once everything is valid, so a deployment that fails leaves the model object unused
     switch (model) {
       case Indicator indicator -> {
@@ -104,21 +151,7 @@ public record DeployedModel(Model model, List<DeployedInput> inputs, ModelParame
         rule.configure(values);
       }
     }
-    return new DeployedModel(model, deployed, values);
-  }
-
-  /**
-   * The output the engine allocated for this deployment, the one object its model returns every
-   * time: what the engine publishes, and how it recognises the deployment when it does.
-   *
-   * @return the indicator's values or the rule's alert
-   * @throws IllegalStateException if the model was not deployed with {@link #deploy}
-   */
-  public ModelOutput output() {
-    return switch (model) {
-      case Indicator indicator -> indicator.output();
-      case AlertRule rule -> rule.alert();
-    };
+    return deployedModel;
   }
 
   /**

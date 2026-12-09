@@ -14,7 +14,9 @@ import com.argus.modelengine.domain.window.WindowDefinition;
 import com.lmax.disruptor.EventPoller;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.agrona.concurrent.Agent;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -61,12 +63,12 @@ public final class Evaluator implements Agent {
    * @param ringOverflowMechanism what the ring does when full, which may ask the evaluator to skip
    *     its backlog
    * @param instruments how many instruments the engine handles, which number them from 0
-   * @param models every deployed model the engine runs
+   * @param models every deployed model the engine runs, each with an id of its own
    * @param publisherService where what the models produce is published; every deployment is
    *     registered with it here
    * @param runnerCounters where the runners count failed evaluations
-   * @throws IllegalArgumentException if a model reads an instrument outside that range, or a
-   *     deployment is given twice
+   * @throws IllegalArgumentException if two deployments share an id, a model reads an instrument
+   *     outside that range, or a deployment is given twice
    */
   public Evaluator(
       EventPoller<MarketDataSlot> poller,
@@ -78,6 +80,7 @@ public final class Evaluator implements Agent {
     this.poller = poller;
     this.ringOverflowMechanism = ringOverflowMechanism;
     this.publisherService = publisherService;
+    checkUniqueIds(models);
     this.windows = windowsOfDeployedModels(models, instruments, runnerCounters);
     for (DeployedModel deployed : models) {
       publisherService.register(deployed);
@@ -188,6 +191,23 @@ public final class Evaluator implements Agent {
       }
     }
     return table;
+  }
+
+  /**
+   * Checks that every deployment has an id of its own: outputs and the deployments topic are keyed
+   * by it (ADR 0016). Startup only.
+   *
+   * @param deployedModels every deployed model
+   * @throws IllegalArgumentException if two share an id, whatever their revisions
+   */
+  private static void checkUniqueIds(List<DeployedModel> deployedModels) {
+    Set<Long> ids = new HashSet<>();
+    for (DeployedModel deployed : deployedModels) {
+      if (!ids.add(deployed.id().id())) {
+        throw new IllegalArgumentException(
+            "deployment " + deployed.id().id() + " is configured twice");
+      }
+    }
   }
 
   /**

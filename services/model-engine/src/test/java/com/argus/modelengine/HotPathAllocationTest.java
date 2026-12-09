@@ -23,6 +23,7 @@ import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.marketdata.BestBidAsk;
 import com.argus.modelengine.domain.marketdata.Trade;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
@@ -121,6 +122,7 @@ class HotPathAllocationTest {
     reader = new AeronMarketDataSource(subscription, instruments, service).agent();
     DeployedModel deployed =
         DeployedModel.deploy(
+            new DeploymentId(1, 1),
             model,
             Map.of("trades", instruments.get(0), "quotes", instruments.get(0)),
             Map.of(),

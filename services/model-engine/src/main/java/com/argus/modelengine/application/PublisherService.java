@@ -6,6 +6,7 @@ import com.argus.modelengine.application.port.out.IndicatorPublisher;
 import com.argus.modelengine.application.port.out.ModelOutputPublisher;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.OutputCopies;
@@ -95,9 +96,8 @@ public final class PublisherService {
           case DROP -> List.of();
           case RETRY_WITH_NEXT_PUBLISHING -> buffersPerPublisher(output);
         };
-    if (deployments.put(output, new Deployment(policy, waiting)) != null) {
-      throw new IllegalArgumentException(
-          "a deployment of " + deployed.model().name() + " is already registered");
+    if (deployments.put(output, new Deployment(deployed.id(), policy, waiting)) != null) {
+      throw new IllegalArgumentException(deployed.id() + " is already registered");
     }
   }
 
@@ -220,13 +220,15 @@ public final class PublisherService {
   }
 
   /**
-   * A registered deployment: its model's policy and, under {@code RETRY_WITH_NEXT_PUBLISHING}, the
-   * outputs waiting for each publisher of its kind.
+   * A registered deployment: which one it is, its model's policy and, under {@code
+   * RETRY_WITH_NEXT_PUBLISHING}, the outputs waiting for each publisher of its kind.
    *
+   * @param id which deployment, and its revision: what its outputs carry
    * @param policy what to do with an output a publisher refuses
    * @param waiting one buffer of copies per publisher, in the same order; empty under {@code DROP}
    */
-  private record Deployment(OutputPublishFailPolicy policy, List<CircularBuffer<?>> waiting) {
+  private record Deployment(
+      DeploymentId id, OutputPublishFailPolicy policy, List<CircularBuffer<?>> waiting) {
 
     /**
      * The outputs waiting for one publisher. Allocation-free.

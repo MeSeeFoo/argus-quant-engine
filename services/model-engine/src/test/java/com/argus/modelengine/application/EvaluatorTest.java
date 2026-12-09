@@ -16,6 +16,7 @@ import com.argus.modelengine.domain.marketdata.Trade;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.Model;
@@ -59,6 +60,7 @@ class EvaluatorTest {
           4);
   private long nextSequence = 1;
   private long nextId = 1;
+  private long nextDeploymentId = 1;
 
   /** Model Y: every trade and every top-of-book update of one instrument. */
   private final IndicatorConfiguration modelY =
@@ -238,7 +240,7 @@ class EvaluatorTest {
     evaluator.doWork();
 
     assertThat(output)
-        .contains("Model recording threw while evaluating")
+        .contains("Model recording of deployment 1 (revision 1) threw while evaluating")
         .contains("(1 so far")
         .contains("deliberate failure")
         .doesNotContain("(2 so far");
@@ -293,6 +295,29 @@ class EvaluatorTest {
         .hasMessageContaining("'quotes'");
   }
 
+  @Test
+  void rejectsTwoDeploymentsWithTheSameId() {
+    DeployedModel first =
+        DeployedModel.deploy(
+            new DeploymentId(7, 1),
+            new RecordingModel(modelZ),
+            Map.of("quotes", SAN),
+            Map.of(),
+            instruments);
+    DeployedModel second =
+        DeployedModel.deploy(
+            new DeploymentId(7, 2),
+            new RecordingModel(modelZ),
+            Map.of("quotes", BBV),
+            Map.of(),
+            instruments);
+
+    assertThatThrownBy(() -> evaluator(first, second))
+        .as("whatever their revisions")
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("deployment 7 is configured twice");
+  }
+
   private Evaluator evaluator(DeployedModel... models) {
     return new Evaluator(
         reader.newPoller(),
@@ -304,7 +329,9 @@ class EvaluatorTest {
   }
 
   private DeployedModel deploy(Model model, Map<String, Instrument> bindings) {
-    return DeployedModel.deploy(model, bindings, Map.of(), instruments);
+    // Each deployment with an id of its own, as the engine requires
+    DeploymentId id = new DeploymentId(nextDeploymentId++, 1);
+    return DeployedModel.deploy(id, model, bindings, Map.of(), instruments);
   }
 
   private void publishTrade(int instrumentId) {

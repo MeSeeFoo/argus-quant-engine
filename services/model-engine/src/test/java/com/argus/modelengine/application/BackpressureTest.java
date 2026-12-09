@@ -10,6 +10,7 @@ import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
@@ -122,7 +123,8 @@ class BackpressureTest {
 
   private Evaluator evaluator(MarketDataService reader) {
     DeployedModel deployed =
-        DeployedModel.deploy(model, Map.of("trades", SAN), Map.of(), instruments);
+        DeployedModel.deploy(
+            new DeploymentId(1, 1), model, Map.of("trades", SAN), Map.of(), instruments);
     return new Evaluator(
         reader.newPoller(),
         reader.ringOverflowMechanism(),
