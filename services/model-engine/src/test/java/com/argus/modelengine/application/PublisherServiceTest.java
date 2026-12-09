@@ -14,6 +14,7 @@ import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.OutputSource;
 import com.argus.modelengine.domain.model.configuration.AlertMode;
 import com.argus.modelengine.domain.model.configuration.AlertRuleConfiguration;
 import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
@@ -44,7 +45,7 @@ class PublisherServiceTest {
     PublisherService service =
         new PublisherService(
             List.of(aeron, kafka),
-            List.of(values -> indicatorValues.add(values.valueMantissa(0))),
+            List.of((source, values) -> indicatorValues.add(values.valueMantissa(0))),
             4);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.DROP));
 
@@ -168,7 +169,7 @@ class PublisherServiceTest {
   @Test
   void aPublisherThatThrowsNeitherStopsTheOthersNorEscapes(CapturedOutput log) {
     AlertPublisher broken =
-        alert -> {
+        (source, alert) -> {
           throw new IllegalStateException("adapter bug");
         };
     PublisherService service = new PublisherService(List.of(broken, kafka), List.of(), 4);
@@ -188,7 +189,9 @@ class PublisherServiceTest {
     boolean[] up = {false};
     PublisherService service =
         new PublisherService(
-            List.of(), List.of(values -> up[0] && received.add(values.valueMantissa(0))), 4);
+            List.of(),
+            List.of((source, values) -> up[0] && received.add(values.valueMantissa(0))),
+            4);
     Values model = new Values(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING);
     DeployedModel deployed =
         DeployedModel.deploy(ID, model, Map.of("trades", SAN), Map.of(), INSTRUMENTS);
@@ -200,6 +203,24 @@ class PublisherServiceTest {
     service.publish(output.set(0, 2));
 
     assertThat(received).as("the copy kept its value").containsExactly(1L, 2L);
+  }
+
+  @Test
+  void handsEveryPublisherTheDeploymentAndItsInstruments() {
+    PublisherService service = new PublisherService(List.of(aeron, kafka), List.of(), 4);
+    Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
+
+    kafka.up = false;
+    service.publish(alert.raise(Alert.Severity.INFO, "first"));
+    kafka.up = true;
+    service.publish(alert.raise(Alert.Severity.INFO, "second"));
+
+    OutputSource expected = new OutputSource(ID, List.of(SAN));
+    assertThat(aeron.sources).containsOnly(expected);
+    assertThat(kafka.sources).as("retries included").hasSize(3).containsOnly(expected);
+    assertThat(kafka.sources.get(0))
+        .as("the same object for every output of a deployment")
+        .isSameAs(kafka.sources.get(2));
   }
 
   @Test
@@ -242,13 +263,15 @@ class PublisherServiceTest {
     final List<String> attempts = new ArrayList<>();
     final List<String> received = new ArrayList<>();
     final List<Alert.Severity> severities = new ArrayList<>();
+    final List<OutputSource> sources = new ArrayList<>();
     boolean up = true;
     // While down, how many more it accepts before refusing again; 0 refuses all
     int acceptOnly = 0;
 
     @Override
-    public boolean publish(Alert alert) {
+    public boolean publish(OutputSource source, Alert alert) {
       attempts.add(alert.message());
+      sources.add(source);
       boolean accepts = up || acceptOnly > 0;
       if (!up && acceptOnly > 0) {
         acceptOnly--;

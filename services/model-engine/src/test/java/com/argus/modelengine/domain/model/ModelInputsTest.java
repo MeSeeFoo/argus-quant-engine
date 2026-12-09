@@ -45,11 +45,15 @@ class ModelInputsTest {
 
   @Test
   void saysWhichInputFiredFromItsWindow() {
-    inputs.fired(tradeWindow.view());
+    inputs.fired(tradeWindow.view(), 7, 1_000);
     assertThat(inputs.fired()).isEqualTo("trades");
+    assertThat(inputs.triggerSequence()).as("the event that made it fire").isEqualTo(7);
+    assertThat(inputs.triggerExchangeTimestamp()).isEqualTo(1_000);
 
-    inputs.fired(quoteWindow.view());
+    inputs.fired(quoteWindow.view(), 8, 2_000);
     assertThat(inputs.fired()).isEqualTo("quotes");
+    assertThat(inputs.triggerSequence()).isEqualTo(8);
+    assertThat(inputs.triggerExchangeTimestamp()).isEqualTo(2_000);
   }
 
   @Test
@@ -57,7 +61,7 @@ class ModelInputsTest {
     MutableModelInputs another =
         new MutableModelInputs(new String[] {"last_trade"}, new Window<?>[] {tradeWindow.view()});
 
-    another.fired(tradeWindow.view());
+    another.fired(tradeWindow.view(), 1, 1);
 
     assertThat(another.fired()).isEqualTo("last_trade");
     assertThat(another.trades("last_trade")).isSameAs(inputs.trades("trades"));
@@ -67,7 +71,7 @@ class ModelInputsTest {
   void rejectsAWindowItDoesNotRead() {
     Window<Trade> other = EventWindow.ofTrades(WindowDefinition.sliding(1)).view();
 
-    assertThatThrownBy(() -> inputs.fired(other))
+    assertThatThrownBy(() -> inputs.fired(other, 1, 1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("not one of the model's inputs");
   }

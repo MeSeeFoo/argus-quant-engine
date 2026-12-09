@@ -33,6 +33,9 @@ public final class IndicatorOutput implements ModelOutput {
 
   private final List<OutputDefinition> outputs;
   private final long[] values;
+  // Stamped by Indicator before each evaluation: 0 before the first one
+  private long triggerSequence = 0;
+  private long triggerExchangeTimestamp = 0;
 
   /**
    * Creates the values of one deployment, all {@link #NO_VALUE}. Startup only; only {@link
@@ -134,6 +137,16 @@ public final class IndicatorOutput implements ModelOutput {
     return false;
   }
 
+  @Override
+  public long triggerSequence() {
+    return triggerSequence;
+  }
+
+  @Override
+  public long triggerExchangeTimestamp() {
+    return triggerExchangeTimestamp;
+  }
+
   /**
    * Sets every value back to {@link #NO_VALUE}. The engine calls it before each evaluation, so the
    * indicator only sets what it has. Allocation-free.
@@ -143,6 +156,17 @@ public final class IndicatorOutput implements ModelOutput {
   public IndicatorOutput reset() {
     Arrays.fill(values, NO_VALUE);
     return this;
+  }
+
+  /**
+   * Records the event that triggers the coming evaluation. Engine only: {@link Indicator} calls it
+   * before evaluating, so an indicator cannot change it. Allocation-free.
+   *
+   * @param inputs the indicator's inputs, with the triggering event recorded
+   */
+  void triggeredBy(ModelInputs inputs) {
+    triggerSequence = inputs.triggerSequence();
+    triggerExchangeTimestamp = inputs.triggerExchangeTimestamp();
   }
 
   /**
@@ -156,14 +180,17 @@ public final class IndicatorOutput implements ModelOutput {
   }
 
   /**
-   * Overwrites these values with those of the same indicator, to keep a copy that is published
-   * again ({@link OutputCopies}). Engine only: package-private, so an indicator cannot. The outputs
-   * are the same immutable list, so only the values are copied. Allocation-free.
+   * Overwrites these values with those of the same indicator, their trigger included, to keep a
+   * copy that is published again ({@link OutputCopies}). Engine only: package-private, so an
+   * indicator cannot. The outputs are the same immutable list, so they are not copied.
+   * Allocation-free.
    *
    * @param source values of the same indicator
    */
   void copyFrom(IndicatorOutput source) {
     System.arraycopy(source.values, 0, values, 0, values.length);
+    triggerSequence = source.triggerSequence;
+    triggerExchangeTimestamp = source.triggerExchangeTimestamp;
   }
 
   /**

@@ -7,7 +7,8 @@ import com.argus.modelengine.domain.window.Window;
 
 /**
  * The engine's side of {@link ModelInputs}: the evaluator tells it which window {@linkplain
- * #fired(Window) fired} just before it runs the model. Models only see the read-only interface.
+ * #fired(Window, long, long) fired}, and on which event, just before it runs the model. Models only
+ * see the read-only interface.
  *
  * <p>It holds the windows' views only, never the windows themselves: what a model reads stays apart
  * from what the engine appends to. The names are the model's: a view may be shared by deployments
@@ -22,6 +23,9 @@ public final class MutableModelInputs implements ModelInputs {
   private final String[] names;
   private final Window<?>[] windows;
   private int fired = 0;
+  // The event that triggered the evaluation: 0 before the first one
+  private long triggerSequence = 0;
+  private long triggerExchangeTimestamp = 0;
 
   /**
    * Creates the inputs of a deployment. Startup only.
@@ -61,15 +65,30 @@ public final class MutableModelInputs implements ModelInputs {
     return names[fired];
   }
 
+  @Override
+  public long triggerSequence() {
+    return triggerSequence;
+  }
+
+  @Override
+  public long triggerExchangeTimestamp() {
+    return triggerExchangeTimestamp;
+  }
+
   /**
-   * Records which input fired, just before the model runs: the one whose view is that window. A
-   * linear scan by identity, over a handful of inputs. Evaluator thread. Allocation-free.
+   * Records which input fired, and the event that made it fire, just before the model runs. The
+   * input is the one whose view is that window: a linear scan by identity, over a handful of
+   * inputs. Evaluator thread. Allocation-free.
    *
    * @param window the view of the window that fired, which the evaluator got from appending to it
+   * @param triggerSequence the gateway's {@code sequence} of the event appended
+   * @param triggerExchangeTimestamp its {@code exchangeTimestamp}, in epoch nanoseconds
    * @throws IllegalArgumentException if it is not the view of one of these inputs
    */
-  public void fired(Window<?> window) {
+  public void fired(Window<?> window, long triggerSequence, long triggerExchangeTimestamp) {
     fired = indexOf(window);
+    this.triggerSequence = triggerSequence;
+    this.triggerExchangeTimestamp = triggerExchangeTimestamp;
   }
 
   /**

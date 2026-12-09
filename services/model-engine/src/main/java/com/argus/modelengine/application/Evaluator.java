@@ -130,7 +130,7 @@ public final class Evaluator implements Agent {
         // By index: a for-each would allocate an iterator
         for (int i = 0; i < runners.size(); i++) {
           ModelRunner<?> runner = runners.get(i);
-          runner.update(fired);
+          runner.update(fired, event);
           // Never throws: the runner counts and logs a failing model itself, and returns null
           ModelOutput output = runner.evaluate();
           // Published before the next runner: each output is reused at its next evaluation

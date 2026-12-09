@@ -4,8 +4,9 @@ package com.argus.modelengine.domain.model;
  * The alert of one deployment of an {@link AlertRule}. The engine allocates it once per deployment
  * and lowers it before each evaluation; the rule reaches it through {@link AlertRule#alert()} and
  * {@linkplain #raise raises} it when its condition holds. Whether that is published depends on the
- * rule's {@link com.argus.modelengine.domain.model.configuration.AlertMode}. The engine adds the
- * deployment, its instruments, the event that triggered it and the time it is published.
+ * rule's {@link com.argus.modelengine.domain.model.configuration.AlertMode}. It carries the event
+ * that triggered the evaluation; the engine adds the deployment, its instruments and the time it is
+ * published.
  *
  * <p>Only the engine creates it, when it deploys the rule ({@link DeployedModel#deploy}): a rule
  * never does. Used only on the evaluator thread; the engine reads it after each evaluation.
@@ -15,6 +16,9 @@ public final class Alert implements ModelOutput {
   private Severity severity = Severity.INFO;
   private String message = "";
   private boolean raised = false;
+  // Stamped by AlertRule before each evaluation: 0 before the first one
+  private long triggerSequence = 0;
+  private long triggerExchangeTimestamp = 0;
 
   /** Startup only; only {@link DeployedModel} calls it, so rules cannot create their own. */
   Alert() {}
@@ -76,9 +80,30 @@ public final class Alert implements ModelOutput {
     return raised;
   }
 
+  @Override
+  public long triggerSequence() {
+    return triggerSequence;
+  }
+
+  @Override
+  public long triggerExchangeTimestamp() {
+    return triggerExchangeTimestamp;
+  }
+
   /**
-   * Overwrites this alert with another, to keep a copy that is published again ({@link
-   * OutputCopies}). Engine only: package-private, so a rule cannot. Allocation-free.
+   * Records the event that triggers the coming evaluation. Engine only: {@link AlertRule} calls it
+   * before evaluating, so a rule cannot change it. Allocation-free.
+   *
+   * @param inputs the rule's inputs, with the triggering event recorded
+   */
+  void triggeredBy(ModelInputs inputs) {
+    triggerSequence = inputs.triggerSequence();
+    triggerExchangeTimestamp = inputs.triggerExchangeTimestamp();
+  }
+
+  /**
+   * Overwrites this alert with another, its trigger included, to keep a copy that is published
+   * again ({@link OutputCopies}). Engine only: package-private, so a rule cannot. Allocation-free.
    *
    * @param source the alert to copy
    */
@@ -86,6 +111,8 @@ public final class Alert implements ModelOutput {
     severity = source.severity;
     message = source.message;
     raised = source.raised;
+    triggerSequence = source.triggerSequence;
+    triggerExchangeTimestamp = source.triggerExchangeTimestamp;
   }
 
   /** How serious an alert is: the values of the SBE contract's {@code Severity}. */

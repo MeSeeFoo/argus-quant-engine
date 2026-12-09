@@ -1,6 +1,7 @@
 package com.argus.modelengine.application.runner;
 
 import com.argus.log.RateLimitedLog;
+import com.argus.modelengine.domain.marketdata.MarketEvent;
 import com.argus.modelengine.domain.model.AlertRule;
 import com.argus.modelengine.domain.model.DeployedModel;
 import com.argus.modelengine.domain.model.DeploymentId;
@@ -72,14 +73,17 @@ public abstract sealed class ModelRunner<O extends ModelOutput>
 
   /**
    * Updates the model's inputs with a window that fired, just before {@link #evaluate}: its inputs
-   * find which of them it is, and the model reads it as the one that fired. Evaluator thread.
+   * find which of them it is, so the model reads it as the one that fired, and record the event
+   * that made it fire, which the output will carry as its trigger. Evaluator thread.
    * Allocation-free.
    *
    * @param fired the view of the window that fired, as appending to it returned it
+   * @param trigger the event appended, valid only during this call: only its {@code sequence} and
+   *     {@code exchangeTimestamp} are kept
    * @throws IllegalArgumentException if the model has no input on that window
    */
-  public void update(Window<?> fired) {
-    inputs.fired(fired);
+  public void update(Window<?> fired, MarketEvent trigger) {
+    inputs.fired(fired, trigger.sequence(), trigger.exchangeTimestamp());
   }
 
   /**

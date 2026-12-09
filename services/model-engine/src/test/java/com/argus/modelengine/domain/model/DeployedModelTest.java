@@ -309,6 +309,32 @@ class DeployedModelTest {
   }
 
   @Test
+  void itsOutputsReferToTheDistinctInstrumentsOfItsInputsInOrder() {
+    DeployedModel onBoth =
+        DeployedModel.deploy(
+            ID,
+            new ModelY(),
+            Map.of("trades", BBV, "quotes", SAN),
+            NO_PARAMETERS,
+            ENGINE_INSTRUMENTS);
+    DeployedModel onOne =
+        DeployedModel.deploy(
+            ID,
+            new ModelY(),
+            Map.of("trades", SAN, "quotes", SAN),
+            NO_PARAMETERS,
+            ENGINE_INSTRUMENTS);
+
+    assertThat(OutputSource.of(onBoth))
+        .as("in the order of the first input that reads each")
+        .isEqualTo(new OutputSource(ID, List.of(BBV, SAN)));
+    assertThat(OutputSource.of(onOne).instruments()).as("listed once").containsExactly(SAN);
+    assertThatThrownBy(() -> new OutputSource(ID, List.of(SAN, SAN)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("lists an instrument twice");
+  }
+
+  @Test
   void aDeploymentIdAndRevisionStartAtOne() {
     assertThat(new DeploymentId(42, 3)).hasToString("deployment 42 (revision 3)");
     assertThatThrownBy(() -> new DeploymentId(0, 1))

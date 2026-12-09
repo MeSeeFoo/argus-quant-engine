@@ -19,7 +19,7 @@ com.argus.modelengine
 ├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
 │   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
-│   └── port.out             ModelOutputPublisher, with IndicatorPublisher and AlertPublisher (where outputs leave)
+│   └── port.out             ModelOutputPublisher, with IndicatorPublisher and AlertPublisher (where outputs leave, with their OutputSource)
 ├── adapter
 │   ├── in.aeron             AeronMarketDataSource (decodes the gateway's SBE stream, and its reader agent), AeronInputConfiguration and AeronInputProperties (the subscription)
 │   │   └── decoder          DecodedTrade, DecodedBestBidAsk: read-only views over the SBE decoders
@@ -119,7 +119,7 @@ sequenceDiagram
     end
     loop every DeployedModel
         Evaluator->>Publishing: register(deployed)
-        Note over Publishing: keeps the model's OutputPublishFailPolicy;<br/>under RETRY only, one CircularBuffer of copies<br/>per publisher of its kind, allocated now
+        Note over Publishing: builds its OutputSource (id and instruments),<br/>keeps the model's OutputPublishFailPolicy;<br/>under RETRY only, one CircularBuffer of copies<br/>per publisher of its kind, allocated now
     end
 ```
 
@@ -147,11 +147,12 @@ sequenceDiagram
         alt the window fires
             EventWindow-->>Evaluator: its Window
             loop every runner of the window, by index
-                Evaluator->>Runner: update(window)
-                Runner->>Inputs: fired(window)
-                Note over Inputs: finds the input whose view<br/>is that window, by identity
+                Evaluator->>Runner: update(window, event)
+                Runner->>Inputs: fired(window, sequence, exchangeTimestamp)
+                Note over Inputs: finds the input whose view<br/>is that window, by identity,<br/>and records the event as the trigger
                 Evaluator->>Runner: evaluate(), which never throws
                 Note over Runner: try { evaluateModel() }
+                Note over Runner: the output is reset and stamped<br/>with the trigger before the model runs
                 Runner->>Model: evaluate(inputs), through AlertArming for an alert rule
                 Model->>Inputs: trades("…"), bestBidAsks("…"), fired()
                 alt the model throws
@@ -164,18 +165,18 @@ sequenceDiagram
                 end
                 opt the output is not null and hasValue()
                     Evaluator->>Publishing: publish(output)
-                    Note over Publishing: finds the deployment, its policy<br/>and its CircularBuffers, by the output's identity
+                    Note over Publishing: finds the deployment, its source, its policy<br/>and its CircularBuffers, by the output's identity
                     loop every publisher of its kind
                         alt DROP
-                            Publishing->>Publisher: publish(output)
+                            Publishing->>Publisher: publish(source, output)
                             Note over Publishing: if refused, it is lost:<br/>the adapter counted it
                         else RETRY_WITH_NEXT_PUBLISHING
                             loop while outputs wait, oldest first
-                                Publishing->>Publisher: publish(oldest)
+                                Publishing->>Publisher: publish(source, oldest)
                                 Note over Publishing: removed if published;<br/>if refused, it and the rest wait
                             end
                             opt nothing waits any more
-                                Publishing->>Publisher: publish(output)
+                                Publishing->>Publisher: publish(source, output)
                             end
                             opt not published, or not tried since older ones wait
                                 Note over Publishing: a copy waits behind the others;<br/>if full, the oldest is dropped and logged
@@ -243,6 +244,11 @@ deployments:
 ```
 
 **Deployment identity.** Every deployment has a [`DeploymentId`](src/main/java/com/argus/modelengine/domain/model/DeploymentId.java): its id, which stays for its whole life, and its revision, which goes up each time its model version or parameters change ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md)). Every output carries both, as the contracts' `deploymentId` and `deploymentRevision`, so any output can be traced to the code and parameters that produced it; the id is also the Kafka key of the outputs. Both start at 1, two deployments with the same id fail at startup, and every message about a deployment names it, such as `deployment 42 (revision 3): parameter 'period' is 5000, outside 1..1000`. Until the deployments topic of Phase 3, the configuration says which revision a deployment is.
+
+**What an output's message is built from.** Besides its values or its alert, `IndicatorValue` and `Alert` carry the trigger, the deployment and its instruments; the publisher adds its own `sequence` and `emitTimestamp`.
+
+- **The trigger travels inside the output.** When a window fires, the evaluator records the event that fired it in the model's inputs (`triggerSequence()` and `triggerExchangeTimestamp()`, which a model may read too), and the parent class stamps it on the output before the model runs. A copy kept to be published again keeps its own trigger, so a retried output always says which event produced it.
+- **The deployment and its instruments are built once.** An [`OutputSource`](src/main/java/com/argus/modelengine/domain/model/OutputSource.java) holds the `DeploymentId` and the instruments the outputs refer to: the distinct instruments of the deployment's inputs, in the order of the first input that reads each. A model on the trades and top of book of one instrument refers to it once; a spread to its two legs, in order. The `PublisherService` builds it when the deployment is registered, and hands the same object to the publishers with every output: `publish(source, output)`.
 
 Two inputs on the same instrument, such as a model's trades and top of book, are each bound to it.
 

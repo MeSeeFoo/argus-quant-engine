@@ -35,11 +35,12 @@ public abstract non-sealed class AlertRule implements Model {
   public abstract AlertRuleConfiguration modelConfiguration();
 
   /**
-   * Runs one evaluation of the condition: lowers the alert and evaluates the rule. Called through
-   * the {@link AlertArming} of the deployment, on the evaluator thread. Allocation-free if the rule
-   * is.
+   * Runs one evaluation of the condition: lowers the alert, stamps it with the event that triggered
+   * the evaluation, and evaluates the rule. Called through the {@link AlertArming} of the
+   * deployment, on the evaluator thread. Allocation-free if the rule is.
    *
-   * @param inputs the windows of all its inputs, and which one fired; valid only during this call
+   * @param inputs the windows of all its inputs, which one fired and the event that made it fire;
+   *     valid only during this call
    * @return the raised alert when the condition holds now, or {@code null}
    * @throws IllegalStateException if the rule is not deployed, or returned another alert than its
    *     own
@@ -47,6 +48,7 @@ public abstract non-sealed class AlertRule implements Model {
   public final @Nullable Alert resetAndEvaluate(ModelInputs inputs) {
     Alert own = alert();
     own.reset();
+    own.triggeredBy(inputs);
     Alert returned = evaluate(inputs);
     if (returned != null && returned != own) {
       throw new IllegalStateException("an alert rule returns its own alert(), or null");

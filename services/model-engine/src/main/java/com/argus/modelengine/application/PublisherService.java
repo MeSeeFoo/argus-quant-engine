@@ -6,10 +6,10 @@ import com.argus.modelengine.application.port.out.IndicatorPublisher;
 import com.argus.modelengine.application.port.out.ModelOutputPublisher;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.DeployedModel;
-import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.OutputCopies;
+import com.argus.modelengine.domain.model.OutputSource;
 import com.argus.modelengine.domain.model.configuration.ModelConfiguration.OutputPublishFailPolicy;
 import com.argus.modelengine.utils.CircularBuffer;
 import java.time.Duration;
@@ -96,7 +96,8 @@ public final class PublisherService {
           case DROP -> List.of();
           case RETRY_WITH_NEXT_PUBLISHING -> buffersPerPublisher(output);
         };
-    if (deployments.put(output, new Deployment(deployed.id(), policy, waiting)) != null) {
+    Deployment deployment = new Deployment(OutputSource.of(deployed), policy, waiting);
+    if (deployments.put(output, deployment) != null) {
       throw new IllegalArgumentException(deployed.id() + " is already registered");
     }
   }
@@ -148,13 +149,14 @@ public final class PublisherService {
   private <O extends ModelOutput> void publishToAll(
       O output, List<? extends ModelOutputPublisher<O>> publishers, Deployment deployment) {
     // By index: a for-each would allocate an iterator
+    OutputSource source = deployment.source();
     for (int i = 0; i < publishers.size(); i++) {
       ModelOutputPublisher<O> publisher = publishers.get(i);
       switch (deployment.policy()) {
         // What the publisher refuses is lost: its adapter has counted and logged it
-        case DROP -> publishedTo(publisher, output);
+        case DROP -> publishedTo(publisher, source, output);
         case RETRY_WITH_NEXT_PUBLISHING ->
-            publishInOrder(publisher, output, deployment.<O>waitingFor(i));
+            publishInOrder(publisher, source, output, deployment.<O>waitingFor(i));
       }
     }
   }
@@ -163,17 +165,18 @@ public final class PublisherService {
    * Publishes to one publisher the outputs waiting for it, then the new one, oldest to newest.
    * While an older one still waits, the new one is not even tried: it waits behind them, so the
    * publisher never receives them out of order. What is not published waits for the next time, as a
-   * copy; when the buffer is full, the oldest is dropped and logged.
+   * copy that keeps its trigger; when the buffer is full, the oldest is dropped and logged.
    *
    * @param publisher the publisher
+   * @param source the deployment and instruments the outputs come from
    * @param output the new output
    * @param waiting copies of the outputs waiting for that publisher, oldest first
    * @param <O> the kind of output
    */
   private <O extends ModelOutput> void publishInOrder(
-      ModelOutputPublisher<O> publisher, O output, CircularBuffer<O> waiting) {
-    publishWaiting(publisher, waiting);
-    boolean published = waiting.isEmpty() && publishedTo(publisher, output);
+      ModelOutputPublisher<O> publisher, OutputSource source, O output, CircularBuffer<O> waiting) {
+    publishWaiting(publisher, source, waiting);
+    boolean published = waiting.isEmpty() && publishedTo(publisher, source, output);
     if (!published && waiting.add(output)) {
       dropped++;
       dropLog.warn("Dropped the oldest output waiting for a publisher, to make room", dropped);
@@ -185,14 +188,15 @@ public final class PublisherService {
    * and the rest go on waiting.
    *
    * @param publisher the publisher
+   * @param source the deployment and instruments the outputs come from
    * @param waiting copies of the outputs waiting for it, oldest first
    * @param <O> the kind of output
    */
   private <O extends ModelOutput> void publishWaiting(
-      ModelOutputPublisher<O> publisher, CircularBuffer<O> waiting) {
+      ModelOutputPublisher<O> publisher, OutputSource source, CircularBuffer<O> waiting) {
     boolean accepted = true;
     while (accepted && !waiting.isEmpty()) {
-      accepted = publishedTo(publisher, waiting.oldest());
+      accepted = publishedTo(publisher, source, waiting.oldest());
       if (accepted) {
         waiting.removeOldest();
       }
@@ -204,13 +208,15 @@ public final class PublisherService {
    * could not publish.
    *
    * @param publisher the publisher
+   * @param source the deployment and instruments the output comes from
    * @param output the output
    * @param <O> the kind of output
    * @return {@code true} if it was published
    */
-  private <O extends ModelOutput> boolean publishedTo(ModelOutputPublisher<O> publisher, O output) {
+  private <O extends ModelOutput> boolean publishedTo(
+      ModelOutputPublisher<O> publisher, OutputSource source, O output) {
     try {
-      return publisher.publish(output);
+      return publisher.publish(source, output);
     } catch (RuntimeException failure) {
       // An adapter's bug: it should report a failure by returning false
       publisherFailures++;
@@ -220,15 +226,15 @@ public final class PublisherService {
   }
 
   /**
-   * A registered deployment: which one it is, its model's policy and, under {@code
+   * A registered deployment: where its outputs come from, its model's policy and, under {@code
    * RETRY_WITH_NEXT_PUBLISHING}, the outputs waiting for each publisher of its kind.
    *
-   * @param id which deployment, and its revision: what its outputs carry
+   * @param source the deployment and its instruments, handed to the publishers with every output
    * @param policy what to do with an output a publisher refuses
    * @param waiting one buffer of copies per publisher, in the same order; empty under {@code DROP}
    */
   private record Deployment(
-      DeploymentId id, OutputPublishFailPolicy policy, List<CircularBuffer<?>> waiting) {
+      OutputSource source, OutputPublishFailPolicy policy, List<CircularBuffer<?>> waiting) {
 
     /**
      * The outputs waiting for one publisher. Allocation-free.

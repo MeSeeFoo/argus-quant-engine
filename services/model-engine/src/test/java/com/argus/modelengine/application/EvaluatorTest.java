@@ -21,9 +21,11 @@ import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.Model;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.OutputSource;
 import com.argus.modelengine.domain.model.configuration.AlertMode;
 import com.argus.modelengine.domain.model.configuration.AlertRuleConfiguration;
 import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
+import com.argus.modelengine.domain.model.configuration.ModelConfiguration.OutputPublishFailPolicy;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,12 +53,15 @@ class EvaluatorTest {
           BackpressureStrategy.DROP_OLDEST,
           counters);
   private final List<Long> publishedValues = new ArrayList<>();
+  private final List<Long> publishedTriggers = new ArrayList<>();
+  private final List<Long> publishedTriggerTimestamps = new ArrayList<>();
+  private final List<OutputSource> publishedSources = new ArrayList<>();
   private final List<String> publishedAlerts = new ArrayList<>();
   private final RunnerCounters runnerCounters = new RunnerCounters();
   private final PublisherService publisherService =
       new PublisherService(
-          List.of(alert -> publishedAlerts.add(alert.message())),
-          List.of(values -> publishedValues.add(values.valueMantissa(0))),
+          List.of((source, alert) -> publishedAlerts.add(alert.message())),
+          List.of(this::recordValues),
           4);
   private long nextSequence = 1;
   private long nextId = 1;
@@ -116,6 +121,61 @@ class EvaluatorTest {
         .as("each output is published before it is reused")
         .containsExactly(1L, 2L);
     assertThat(runnerCounters.failedEvaluations()).isZero();
+  }
+
+  @Test
+  void publishesEachOutputWithItsTriggerAndItsDeployment() throws Exception {
+    RecordingModel y = new RecordingModel(modelY);
+    y.publish = true;
+    Evaluator evaluator = evaluator(deploy(y, Map.of("trades", SAN, "quotes", SAN)));
+
+    publishTrade(0);
+    publishBestBidAsk(0);
+    evaluator.doWork();
+
+    assertThat(publishedTriggers)
+        .as("the sequence of the event that fired")
+        .containsExactly(1L, 2L);
+    assertThat(publishedTriggerTimestamps).containsExactly(11L, 21L);
+    assertThat(publishedSources)
+        .as("trades and quotes of one instrument: it is listed once")
+        .containsOnly(new OutputSource(new DeploymentId(1, 1), List.of(SAN)));
+  }
+
+  @Test
+  void aRetriedOutputKeepsTheTriggerOfItsOwnEvaluation() throws Exception {
+    boolean[] up = {false};
+    PublisherService flaky =
+        new PublisherService(
+            List.of(), List.of((source, values) -> up[0] && recordValues(source, values)), 4);
+    RecordingModel y =
+        new RecordingModel(
+            IndicatorConfiguration.builder()
+                .input("trades", TRADE, WindowDefinition.sliding(1))
+                .input("quotes", BEST_BID_ASK, WindowDefinition.sliding(1))
+                .output("last_trade_id", "Id of the last trade")
+                .outputPublishFailPolicy(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING)
+                .build());
+    y.publish = true;
+    Evaluator evaluator =
+        new Evaluator(
+            reader.newPoller(),
+            reader.ringOverflowMechanism(),
+            instruments.size(),
+            List.of(deploy(y, Map.of("trades", SAN, "quotes", SAN))),
+            flaky,
+            runnerCounters);
+
+    publishTrade(0);
+    evaluator.doWork();
+    up[0] = true;
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(publishedValues).containsExactly(1L, 2L);
+    assertThat(publishedTriggers)
+        .as("the copy kept the trigger of the evaluation that produced it")
+        .containsExactly(1L, 2L);
   }
 
   @Test
@@ -332,6 +392,22 @@ class EvaluatorTest {
     // Each deployment with an id of its own, as the engine requires
     DeploymentId id = new DeploymentId(nextDeploymentId++, 1);
     return DeployedModel.deploy(id, model, bindings, Map.of(), instruments);
+  }
+
+  /**
+   * The indicator publisher of the tests: writes down each output's first value, its trigger and
+   * its source.
+   *
+   * @param source the deployment and instruments the values come from
+   * @param values the values
+   * @return always {@code true}
+   */
+  private boolean recordValues(OutputSource source, IndicatorOutput values) {
+    publishedValues.add(values.valueMantissa(0));
+    publishedTriggers.add(values.triggerSequence());
+    publishedTriggerTimestamps.add(values.triggerExchangeTimestamp());
+    publishedSources.add(source);
+    return true;
   }
 
   private void publishTrade(int instrumentId) {

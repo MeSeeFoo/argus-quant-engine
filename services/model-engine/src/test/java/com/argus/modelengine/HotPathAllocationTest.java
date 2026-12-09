@@ -27,6 +27,7 @@ import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.OutputSource;
 import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.model.configuration.ModelConfiguration.OutputPublishFailPolicy;
 import com.argus.modelengine.domain.window.WindowDefinition;
@@ -239,10 +240,11 @@ class HotPathAllocationTest {
    * The indicator publisher of the test: refuses one output in four, as a back-pressured transport
    * would, so the retry path runs too; counts the others.
    *
+   * @param source the deployment and instruments the values come from
    * @param output the values
    * @return {@code false} one time in four
    */
-  private boolean publishMostly(IndicatorOutput output) {
+  private boolean publishMostly(OutputSource source, IndicatorOutput output) {
     publishCalls++;
     if (publishCalls % 4 == 0) {
       return false;

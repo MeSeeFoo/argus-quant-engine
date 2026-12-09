@@ -31,11 +31,13 @@ public abstract non-sealed class Indicator implements Model {
   public abstract IndicatorConfiguration modelConfiguration();
 
   /**
-   * Runs one evaluation: resets the values, so the indicator only sets what it has, and evaluates
-   * it. Called by the engine, on the evaluator thread, each time one of its windows fires.
-   * Allocation-free if the indicator is.
+   * Runs one evaluation: resets the values, so the indicator only sets what it has, stamps them
+   * with the event that triggered the evaluation, and evaluates the indicator. Called by the
+   * engine, on the evaluator thread, each time one of its windows fires. Allocation-free if the
+   * indicator is.
    *
-   * @param inputs the windows of all its inputs, and which one fired; valid only during this call
+   * @param inputs the windows of all its inputs, which one fired and the event that made it fire;
+   *     valid only during this call
    * @return the deployment's values, or {@code null} when the indicator has nothing to publish
    * @throws IllegalStateException if the indicator is not deployed, or returned other values than
    *     its own
@@ -43,6 +45,7 @@ public abstract non-sealed class Indicator implements Model {
   public final @Nullable IndicatorOutput resetOutputAndEvaluate(ModelInputs inputs) {
     IndicatorOutput values = output();
     values.reset();
+    values.triggeredBy(inputs);
     IndicatorOutput returned = evaluate(inputs);
     if (returned != null && returned != values) {
       throw new IllegalStateException("an indicator returns its own output(), or null");
