@@ -8,6 +8,7 @@ import com.argus.modelengine.application.Evaluator;
 import com.argus.modelengine.application.MarketDataCounters;
 import com.argus.modelengine.application.MarketDataEventChecker;
 import com.argus.modelengine.application.MarketDataService;
+import com.argus.modelengine.application.PublisherCounters;
 import com.argus.modelengine.application.PublisherService;
 import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
@@ -146,7 +147,7 @@ class TestModelsEndToEndTest {
         marketData.ringOverflowMechanism(),
         instruments.size(),
         new Deployer(catalog, instruments).deploy(List.of(definitions)),
-        new PublisherService(List.of(), List.of(this::publish), 4),
+        new PublisherService(List.of(), List.of(this::publish), 4, new PublisherCounters()),
         runnerCounters);
   }
 

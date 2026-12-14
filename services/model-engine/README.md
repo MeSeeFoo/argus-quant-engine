@@ -16,7 +16,7 @@ com.argus.modelengine
 │   ├── feed                 Deduplicator, SequenceGapDetector: the reader's checks, which decide and leave the counting to the application
 │   ├── window               EventWindow (SlidingWindow, TumblingWindow), Window (the view models read), WindowDefinition
 │   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), ModelCatalog (the models a deployment can name), DeploymentId (which deployment), DeploymentDefinition (what it runs, as plain data), DeployedModel and DeployedInput (a model bound to instruments and parameters)
-├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Deployer (from deployment definitions to deployed models), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
+├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Deployer (from deployment definitions to deployed models), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters and PublisherCounters (what the metrics read)
 │   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
 │   └── port.out             ModelOutputPublisher, with IndicatorPublisher and AlertPublisher (where outputs leave, with their OutputSource)
@@ -306,6 +306,26 @@ AlertRuleConfiguration.builder()
 | [#112](https://github.com/MeSeeFoo/argus-quant-engine/issues/112) | The model contract with its outputs and parameters, deployments from configuration, and a test model |
 | [#113](https://github.com/MeSeeFoo/argus-quant-engine/issues/113) | Outputs on Aeron |
 | [#114](https://github.com/MeSeeFoo/argus-quant-engine/issues/114) | Conflated outputs to Kafka |
+
+## Metrics
+
+At `/actuator/metrics`, all of them counts since the engine started:
+
+| Metric | Tag | Meaning |
+| :--- | :--- | :--- |
+| `argus.engine.publisher.sessions` | | Gateway sessions that started sending, or took over |
+| `argus.engine.messages.missed` | | Messages lost before the engine read them, found from jumps in `sequence` |
+| `argus.engine.messages.rejected` | `reason`: `unknown_instrument`, `malformed`, `unsupported` | Messages the Aeron adapter read but did not hand over as events |
+| `argus.engine.events.duplicated` | `type`: `trade`, `best_bid_ask` | Events ignored because they were not newer than the last one of their instrument |
+| `argus.engine.events.dropped` | `reason`: `ring_full` (by the reader), `backlog_skipped` (by the evaluator, only with `drop-oldest`) | Events no model saw because the evaluator was behind |
+| `argus.engine.evaluations.failed` | | Evaluations that threw, of every deployment |
+| `argus.engine.outputs.produced` | `type`: `indicator`, `alert` | Outputs the models handed over to publish, each counted once whatever the number of publishers |
+| `argus.engine.outputs.dropped` | `reason`: `retry_buffer_full` | Outputs lost because too many were waiting to be retried, counted once for each publisher that loses them |
+| `argus.engine.publishers.failed` | | Times a publisher threw instead of returning `false`: a bug in its adapter |
+
+What each transport publishes or refuses, and why, is counted by its adapter (#113, #114).
+
+The threads of the hot path only add to the counters; Micrometer reads them when someone asks. Which deployment failed is in the [logs](#logs).
 
 ## Logs
 

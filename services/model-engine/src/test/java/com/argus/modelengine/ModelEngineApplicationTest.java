@@ -34,12 +34,21 @@ class ModelEngineApplicationTest {
       assertThat(aeron.isClosed()).isFalse();
       assertThat(driverDirectory).exists();
 
-      HttpResponse<String> health =
-          get(
-              context.getEnvironment().getRequiredProperty("local.server.port"),
-              "/actuator/health");
+      String port = context.getEnvironment().getRequiredProperty("local.server.port");
+      HttpResponse<String> health = get(port, "/actuator/health");
       assertThat(health.statusCode()).isEqualTo(200);
       assertThat(health.body()).contains("\"status\":\"UP\"");
+      assertThat(get(port, "/actuator/metrics").body())
+          .contains(
+              "argus.engine.publisher.sessions",
+              "argus.engine.messages.missed",
+              "argus.engine.messages.rejected",
+              "argus.engine.events.duplicated",
+              "argus.engine.events.dropped",
+              "argus.engine.evaluations.failed",
+              "argus.engine.outputs.produced",
+              "argus.engine.outputs.dropped",
+              "argus.engine.publishers.failed");
     } finally {
       context.close();
     }

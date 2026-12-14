@@ -130,7 +130,7 @@ class BackpressureTest {
         reader.ringOverflowMechanism(),
         1,
         List.of(deployed),
-        new PublisherService(List.of(), List.of(), 1),
+        new PublisherService(List.of(), List.of(), 1, new PublisherCounters()),
         new RunnerCounters());
   }
 

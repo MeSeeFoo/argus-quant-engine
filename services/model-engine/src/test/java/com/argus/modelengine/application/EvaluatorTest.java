@@ -62,7 +62,8 @@ class EvaluatorTest {
       new PublisherService(
           List.of((source, alert) -> publishedAlerts.add(alert.message())),
           List.of(this::recordValues),
-          4);
+          4,
+          new PublisherCounters());
   private long nextSequence = 1;
   private long nextId = 1;
   private long nextDeploymentId = 1;
@@ -147,7 +148,10 @@ class EvaluatorTest {
     boolean[] up = {false};
     PublisherService flaky =
         new PublisherService(
-            List.of(), List.of((source, values) -> up[0] && recordValues(source, values)), 4);
+            List.of(),
+            List.of((source, values) -> up[0] && recordValues(source, values)),
+            4,
+            new PublisherCounters());
     RecordingModel y =
         new RecordingModel(
             IndicatorConfiguration.builder()

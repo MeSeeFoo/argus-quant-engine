@@ -3,11 +3,11 @@ package com.argus.modelengine.application;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Everything the engine's application counts, what the metrics read: market data lost before it
- * arrived or dropped by the reader's checks, events the ring lost, and evaluations that failed.
- * Written by the reader, through {@link MarketDataEventChecker} and {@link MarketDataService}, and
- * by the {@link Evaluator}; read from any thread. What an adapter rejects before handing it over is
- * counted by that adapter.
+ * Everything the engine counts about the market data it reads, what the metrics read: messages lost
+ * before they arrived, events dropped by the reader's checks, and events the ring lost. Written by
+ * the reader, through {@link MarketDataEventChecker} and {@link MarketDataService}, and by the
+ * {@link Evaluator}; read from any thread. What an adapter rejects before handing it over is
+ * counted by that adapter, and evaluations that fail by the runners.
  *
  * <p>The {@code count} methods allocate nothing and return the new total, which a rate-limited log
  * can report.

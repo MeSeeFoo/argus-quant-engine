@@ -38,6 +38,7 @@ class PublisherServiceTest {
 
   private final Transport aeron = new Transport();
   private final Transport kafka = new Transport();
+  private final PublisherCounters counters = new PublisherCounters();
 
   @Test
   void publishesAnOutputToEveryPublisherOfItsKindInOrder() {
@@ -46,7 +47,8 @@ class PublisherServiceTest {
         new PublisherService(
             List.of(aeron, kafka),
             List.of((source, values) -> indicatorValues.add(values.valueMantissa(0))),
-            4);
+            4,
+            counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.DROP));
 
     service.publish(alert.raise(Alert.Severity.INFO, "first"));
@@ -54,11 +56,13 @@ class PublisherServiceTest {
     assertThat(aeron.received).containsExactly("first");
     assertThat(kafka.received).containsExactly("first");
     assertThat(indicatorValues).as("only publishers of its kind").isEmpty();
+    assertThat(counters.producedAlerts()).as("once, whatever the publishers").isEqualTo(1);
+    assertThat(counters.producedIndicators()).isZero();
   }
 
   @Test
   void dropsWhatAPublisherRefusesUnderDrop() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.DROP));
 
     aeron.up = false;
@@ -71,7 +75,7 @@ class PublisherServiceTest {
 
   @Test
   void underRetryPublishesWhatWaitsOldestFirstBeforeTheNewOne() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     aeron.up = false;
@@ -89,7 +93,7 @@ class PublisherServiceTest {
 
   @Test
   void eachPublisherRetriesOnlyWhatItFailedToPublish() {
-    PublisherService service = new PublisherService(List.of(aeron, kafka), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron, kafka), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     kafka.up = false;
@@ -103,7 +107,7 @@ class PublisherServiceTest {
 
   @Test
   void whatWaitsStaysInOrderWhileThePublisherIsDown() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     aeron.up = false;
@@ -124,7 +128,7 @@ class PublisherServiceTest {
 
   @Test
   void theNewOutputIsNotTriedWhileAnOlderOneWaits() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     aeron.up = false;
@@ -138,7 +142,7 @@ class PublisherServiceTest {
 
   @Test
   void underDropNothingIsTriedAgain() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.DROP));
 
     aeron.up = false;
@@ -150,7 +154,7 @@ class PublisherServiceTest {
 
   @Test
   void dropsTheOldestWhenThereIsNoRoomAndLogsIt(CapturedOutput log) {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 2);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 2, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     aeron.up = false;
@@ -164,6 +168,8 @@ class PublisherServiceTest {
     assertThat(log)
         .contains("Dropped the oldest output waiting for a publisher")
         .contains("(1 so far");
+    assertThat(counters.droppedOutputs()).isEqualTo(1);
+    assertThat(counters.producedAlerts()).as("retries are not new outputs").isEqualTo(4);
   }
 
   @Test
@@ -172,7 +178,7 @@ class PublisherServiceTest {
         (source, alert) -> {
           throw new IllegalStateException("adapter bug");
         };
-    PublisherService service = new PublisherService(List.of(broken, kafka), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(broken, kafka), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.DROP));
 
     service.publish(alert.raise(Alert.Severity.INFO, "first"));
@@ -181,6 +187,7 @@ class PublisherServiceTest {
     assertThat(log)
         .contains("A publisher threw instead of returning false")
         .contains("adapter bug");
+    assertThat(counters.publisherFailures()).isEqualTo(1);
   }
 
   @Test
@@ -191,7 +198,8 @@ class PublisherServiceTest {
         new PublisherService(
             List.of(),
             List.of((source, values) -> up[0] && received.add(values.valueMantissa(0))),
-            4);
+            4,
+            counters);
     Values model = new Values(OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING);
     DeployedModel deployed =
         DeployedModel.deploy(ID, model, Map.of("trades", SAN), Map.of(), INSTRUMENTS);
@@ -203,11 +211,13 @@ class PublisherServiceTest {
     service.publish(output.set(0, 2));
 
     assertThat(received).as("the copy kept its value").containsExactly(1L, 2L);
+    assertThat(counters.producedIndicators()).isEqualTo(2);
+    assertThat(counters.producedAlerts()).isZero();
   }
 
   @Test
   void handsEveryPublisherTheDeploymentAndItsInstruments() {
-    PublisherService service = new PublisherService(List.of(aeron, kafka), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron, kafka), List.of(), 4, counters);
     Alert alert = alertOf(registered(service, OutputPublishFailPolicy.RETRY_WITH_NEXT_PUBLISHING));
 
     kafka.up = false;
@@ -225,9 +235,9 @@ class PublisherServiceTest {
 
   @Test
   void rejectsADeploymentItDoesNotKnowOrKnowsTwice() {
-    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService service = new PublisherService(List.of(aeron), List.of(), 4, counters);
     DeployedModel deployed = registered(service, OutputPublishFailPolicy.DROP);
-    PublisherService other = new PublisherService(List.of(aeron), List.of(), 4);
+    PublisherService other = new PublisherService(List.of(aeron), List.of(), 4, counters);
 
     assertThatThrownBy(() -> other.publish(deployed.output()))
         .isInstanceOf(IllegalArgumentException.class)
@@ -239,7 +249,7 @@ class PublisherServiceTest {
 
   @Test
   void needsRoomForAtLeastOneOutputToRetry() {
-    assertThatThrownBy(() -> new PublisherService(List.of(), List.of(), 0))
+    assertThatThrownBy(() -> new PublisherService(List.of(), List.of(), 0, counters))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("at least 1");
   }

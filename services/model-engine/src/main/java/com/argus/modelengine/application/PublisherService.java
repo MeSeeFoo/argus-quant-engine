@@ -32,10 +32,10 @@ import org.slf4j.LoggerFactory;
  *       again.
  * </ul>
  *
- * <p>The adapters count and log their own failures; this only logs what it drops to make room, and
- * an adapter that throws instead of returning {@code false}. Deployments are registered at startup;
- * publishing runs on the evaluator thread only, never blocks and allocates nothing while nothing is
- * logged.
+ * <p>The adapters count and log their own failures; this counts, in {@link PublisherCounters}, the
+ * outputs it is handed, and counts and logs what it drops to make room and an adapter that throws
+ * instead of returning {@code false}. Deployments are registered at startup; publishing runs on the
+ * evaluator thread only, never blocks and allocates nothing while nothing is logged.
  */
 public final class PublisherService {
 
@@ -46,16 +46,13 @@ public final class PublisherService {
   private final List<AlertPublisher> alertPublishers;
   private final List<IndicatorPublisher> indicatorPublishers;
   private final int retryBufferSize;
+  private final PublisherCounters counters;
   // Every deployment, found by its output: one object per deployment, compared by identity, so
   // finding it allocates nothing
   private final IdentityHashMap<ModelOutput, Deployment> deployments = new IdentityHashMap<>();
   private final RateLimitedLog dropLog = new RateLimitedLog(LOG, LOG_INTERVAL);
   // Its own log, so a broken adapter never hides that outputs are lost
   private final RateLimitedLog failureLog = new RateLimitedLog(LOG, LOG_INTERVAL);
-
-  // Only for the logs: the adapters count what they fail to publish
-  private long dropped = 0;
-  private long publisherFailures = 0;
 
   /**
    * Creates the service with its publishers. Startup only.
@@ -64,12 +61,14 @@ public final class PublisherService {
    * @param indicatorPublishers where indicator values go, in the order they are published to
    * @param retryBufferSize how many outputs each deployment keeps per publisher under {@link
    *     OutputPublishFailPolicy#RETRY_WITH_NEXT_PUBLISHING}, at least 1
+   * @param counters where outputs, the ones dropped, and publishers that throw are counted
    * @throws IllegalArgumentException if {@code retryBufferSize} is below 1
    */
   public PublisherService(
       List<AlertPublisher> alertPublishers,
       List<IndicatorPublisher> indicatorPublishers,
-      int retryBufferSize) {
+      int retryBufferSize,
+      PublisherCounters counters) {
     if (retryBufferSize < 1) {
       throw new IllegalArgumentException(
           "retryBufferSize must be at least 1, was " + retryBufferSize);
@@ -77,6 +76,7 @@ public final class PublisherService {
     this.alertPublishers = List.copyOf(alertPublishers);
     this.indicatorPublishers = List.copyOf(indicatorPublishers);
     this.retryBufferSize = retryBufferSize;
+    this.counters = counters;
   }
 
   /**
@@ -116,8 +116,14 @@ public final class PublisherService {
       throw new IllegalArgumentException("the output of a deployment that is not registered");
     }
     switch (output) {
-      case IndicatorOutput values -> publishToAll(values, indicatorPublishers, deployment);
-      case Alert alert -> publishToAll(alert, alertPublishers, deployment);
+      case IndicatorOutput values -> {
+        counters.countProducedIndicator();
+        publishToAll(values, indicatorPublishers, deployment);
+      }
+      case Alert alert -> {
+        counters.countProducedAlert();
+        publishToAll(alert, alertPublishers, deployment);
+      }
     }
   }
 
@@ -178,8 +184,9 @@ public final class PublisherService {
     publishWaiting(publisher, source, waiting);
     boolean published = waiting.isEmpty() && publishedTo(publisher, source, output);
     if (!published && waiting.add(output)) {
-      dropped++;
-      dropLog.warn("Dropped the oldest output waiting for a publisher, to make room", dropped);
+      dropLog.warn(
+          "Dropped the oldest output waiting for a publisher, to make room",
+          counters.countDroppedOutput());
     }
   }
 
@@ -219,8 +226,10 @@ public final class PublisherService {
       return publisher.publish(source, output);
     } catch (RuntimeException failure) {
       // An adapter's bug: it should report a failure by returning false
-      publisherFailures++;
-      failureLog.error("A publisher threw instead of returning false", publisherFailures, failure);
+      failureLog.error(
+          "A publisher threw instead of returning false",
+          counters.countPublisherFailure(),
+          failure);
       return false;
     }
   }
