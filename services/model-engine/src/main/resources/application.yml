@@ -23,6 +23,20 @@ argus:
     # What a full ring drops: drop-oldest (the evaluator skips its backlog, so fresh data flows at
     # once) or drop-newest (the event that does not fit is dropped, the ring keeps what it holds)
     backpressure: drop-oldest
+    # Outputs each deployment keeps per publisher when its model retries what it fails to publish
+    # (RETRY_WITH_NEXT_PUBLISHING); the oldest is dropped when full. Models that DROP keep none
+    output-retry-buffer-size: 64
+    # The models it runs. A deployment never changes: another version, instrument or parameter is a
+    # new deployment, with an id never used before (ADR 0032). An invalid one fails the startup.
+    #   - id: 1
+    #     model: mid-price               # name and exact version of a model in the catalogue
+    #     version: 1.0.0
+    #     instruments:
+    #       quotes: BINANCE:BTCUSDT      # input name: instrument
+    #     parameters:
+    #       limit: "100.25"              # parameter name: value; one left out takes its default.
+    #                                    # Quote decimals: YAML reads an unquoted one as a double
+    deployments: []
 
     # Inbound adapter: the gateway's fast path over Aeron
     aeron:

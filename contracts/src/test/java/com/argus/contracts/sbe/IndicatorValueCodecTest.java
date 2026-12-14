@@ -3,7 +3,6 @@ package com.argus.contracts.sbe;
 import static com.argus.contracts.sbe.Codecs.MAX_INT64;
 import static com.argus.contracts.sbe.Codecs.MAX_SEQUENCE;
 import static com.argus.contracts.sbe.Codecs.MAX_SYMBOL;
-import static com.argus.contracts.sbe.Codecs.MAX_UINT32;
 import static com.argus.contracts.sbe.Codecs.MAX_VENUE;
 import static com.argus.contracts.sbe.Codecs.MIN_INT64;
 import static com.argus.contracts.sbe.Codecs.OFFSET;
@@ -27,7 +26,6 @@ class IndicatorValueCodecTest {
       long triggerExchangeTimestamp,
       long emitTimestamp,
       long deploymentId,
-      long deploymentRevision,
       List<Long> valueMantissas,
       List<Instrument> instruments) {}
 
@@ -49,7 +47,6 @@ class IndicatorValueCodecTest {
             TIMESTAMP,
             TIMESTAMP + 12_000,
             42,
-            3,
             List.of(6_543_210_123_456L),
             List.of(new Instrument("BINANCE", "BTCUSDT"))),
         // Bollinger bands of a spread between two instruments.
@@ -59,12 +56,11 @@ class IndicatorValueCodecTest {
             MAX_INT64,
             MAX_INT64,
             MAX_INT64,
-            MAX_UINT32,
             List.of(0L, MAX_INT64, MIN_INT64, -1L),
             List.of(new Instrument(MAX_VENUE, MAX_SYMBOL), new Instrument("BINANCE", "ETHUSDT"))),
         // Not enough data yet, and empty groups.
-        new IndicatorValue(1, 1, 0, 0, MIN_INT64, 0, List.of(NO_VALUE, NO_VALUE), List.of()),
-        new IndicatorValue(1, 1, 0, 0, 0, 0, List.of(), List.of()));
+        new IndicatorValue(1, 1, 0, 0, MIN_INT64, List.of(NO_VALUE, NO_VALUE), List.of()),
+        new IndicatorValue(1, 1, 0, 0, 0, List.of(), List.of()));
   }
 
   @ParameterizedTest
@@ -76,8 +72,7 @@ class IndicatorValueCodecTest {
         .triggerSequence(value.triggerSequence())
         .triggerExchangeTimestamp(value.triggerExchangeTimestamp())
         .emitTimestamp(value.emitTimestamp())
-        .deploymentId(value.deploymentId())
-        .deploymentRevision(value.deploymentRevision());
+        .deploymentId(value.deploymentId());
     IndicatorValueEncoder.ValueMantissasEncoder values =
         encoder.valueMantissasCount(value.valueMantissas().size());
     for (long mantissa : value.valueMantissas()) {
@@ -97,7 +92,6 @@ class IndicatorValueCodecTest {
     long triggerExchangeTimestamp = decoder.triggerExchangeTimestamp();
     long emitTimestamp = decoder.emitTimestamp();
     long deploymentId = decoder.deploymentId();
-    long deploymentRevision = decoder.deploymentRevision();
     List<Long> decodedValues = new ArrayList<>();
     for (IndicatorValueDecoder.ValueMantissasDecoder v : decoder.valueMantissas()) {
       decodedValues.add(v.value().mantissa());
@@ -115,7 +109,6 @@ class IndicatorValueCodecTest {
             triggerExchangeTimestamp,
             emitTimestamp,
             deploymentId,
-            deploymentRevision,
             decodedValues,
             decodedInstruments));
     assertEquals(encoder.encodedLength(), decoder.encodedLength());

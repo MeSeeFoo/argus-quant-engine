@@ -18,9 +18,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class IndicatorValueMessageTest {
 
-  /** Largest uint32, read back as a negative int in Java. */
-  private static final int MAX_UINT32 = -1;
-
   /** The mantissa of an output while the model does not have enough data. */
   private static final long NO_VALUE = Long.MIN_VALUE;
 
@@ -32,7 +29,6 @@ class IndicatorValueMessageTest {
             TIMESTAMP,
             TIMESTAMP + 2_300_000,
             7,
-            3,
             List.of(6_543_210_123_456L),
             List.of(instrument("BINANCE", "BTCUSDT"))),
         indicatorValue(
@@ -41,7 +37,6 @@ class IndicatorValueMessageTest {
             Long.MAX_VALUE,
             Long.MAX_VALUE,
             Long.MAX_VALUE,
-            MAX_UINT32,
             List.of(0L, Long.MAX_VALUE, -1L),
             List.of(instrument(MAX_VENUE, MAX_SYMBOL), instrument("BINANCE", "ETHUSDT"))),
         indicatorValue(
@@ -50,7 +45,6 @@ class IndicatorValueMessageTest {
             Long.MIN_VALUE,
             Long.MIN_VALUE,
             Long.MIN_VALUE,
-            0,
             List.of(NO_VALUE, NO_VALUE),
             List.of()));
   }
@@ -63,7 +57,7 @@ class IndicatorValueMessageTest {
 
   @Test
   void valuesKeepTheirOrder() throws InvalidProtocolBufferException {
-    IndicatorValue bands = indicatorValue(1, 1, 1, 1, 1, 1, List.of(1L, 2L, 3L), List.of());
+    IndicatorValue bands = indicatorValue(1, 1, 1, 1, 1, List.of(1L, 2L, 3L), List.of());
 
     assertEquals(
         List.of(1L, 2L, 3L),
@@ -72,7 +66,7 @@ class IndicatorValueMessageTest {
 
   @Test
   void notEnoughDataIsTheSmallestMantissa() throws InvalidProtocolBufferException {
-    IndicatorValue warmingUp = indicatorValue(1, 1, 1, 1, 1, 1, List.of(NO_VALUE), List.of());
+    IndicatorValue warmingUp = indicatorValue(1, 1, 1, 1, 1, List.of(NO_VALUE), List.of());
 
     assertEquals(
         NO_VALUE, assertRoundTrip(warmingUp, IndicatorValue.parser()).getValueMantissas(0));
@@ -97,7 +91,6 @@ class IndicatorValueMessageTest {
       long triggerExchangeTimestamp,
       long emitTimestamp,
       long deploymentId,
-      int deploymentRevision,
       List<Long> valueMantissas,
       List<Instrument> instruments) {
     return IndicatorValue.newBuilder()
@@ -106,7 +99,6 @@ class IndicatorValueMessageTest {
         .setTriggerExchangeTimestamp(triggerExchangeTimestamp)
         .setEmitTimestamp(emitTimestamp)
         .setDeploymentId(deploymentId)
-        .setDeploymentRevision(deploymentRevision)
         .addAllValueMantissas(valueMantissas)
         .addAllInstruments(instruments)
         .build();

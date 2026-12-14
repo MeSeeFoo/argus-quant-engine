@@ -3,7 +3,6 @@ package com.argus.contracts.sbe;
 import static com.argus.contracts.sbe.Codecs.MAX_INT64;
 import static com.argus.contracts.sbe.Codecs.MAX_SEQUENCE;
 import static com.argus.contracts.sbe.Codecs.MAX_SYMBOL;
-import static com.argus.contracts.sbe.Codecs.MAX_UINT32;
 import static com.argus.contracts.sbe.Codecs.MAX_VENUE;
 import static com.argus.contracts.sbe.Codecs.MIN_INT64;
 import static com.argus.contracts.sbe.Codecs.OFFSET;
@@ -27,7 +26,6 @@ class AlertCodecTest {
       long triggerExchangeTimestamp,
       long emitTimestamp,
       long deploymentId,
-      long deploymentRevision,
       Severity severity,
       List<Instrument> instruments,
       String message) {}
@@ -46,7 +44,6 @@ class AlertCodecTest {
             TIMESTAMP,
             TIMESTAMP + 12_000,
             42,
-            3,
             Severity.WARNING,
             List.of(new Instrument("BINANCE", "BTCUSDT")),
             "RSI(14) below 30 in an uptrend"),
@@ -56,11 +53,10 @@ class AlertCodecTest {
             MAX_INT64,
             MAX_INT64,
             MAX_INT64,
-            MAX_UINT32,
             Severity.CRITICAL,
             List.of(new Instrument(MAX_VENUE, MAX_SYMBOL), new Instrument("BINANCE", "ETHUSDT")),
             "Spread BTC/ETH > 3σ · ñ €"),
-        new Alert(1, 1, 0, 0, MIN_INT64, 0, Severity.INFO, List.of(), ""));
+        new Alert(1, 1, 0, 0, MIN_INT64, Severity.INFO, List.of(), ""));
   }
 
   @ParameterizedTest
@@ -73,7 +69,6 @@ class AlertCodecTest {
         .triggerExchangeTimestamp(alert.triggerExchangeTimestamp())
         .emitTimestamp(alert.emitTimestamp())
         .deploymentId(alert.deploymentId())
-        .deploymentRevision(alert.deploymentRevision())
         .severity(alert.severity());
     AlertEncoder.InstrumentsEncoder instruments =
         encoder.instrumentsCount(alert.instruments().size());
@@ -90,7 +85,6 @@ class AlertCodecTest {
     long triggerExchangeTimestamp = decoder.triggerExchangeTimestamp();
     long emitTimestamp = decoder.emitTimestamp();
     long deploymentId = decoder.deploymentId();
-    long deploymentRevision = decoder.deploymentRevision();
     Severity severity = decoder.severity();
     List<Instrument> decodedInstruments = new ArrayList<>();
     for (AlertDecoder.InstrumentsDecoder i : decoder.instruments()) {
@@ -106,7 +100,6 @@ class AlertCodecTest {
             triggerExchangeTimestamp,
             emitTimestamp,
             deploymentId,
-            deploymentRevision,
             severity,
             decodedInstruments,
             message));
