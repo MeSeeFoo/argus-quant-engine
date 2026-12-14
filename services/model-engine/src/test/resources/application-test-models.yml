@@ -1,0 +1,16 @@
+# The deployments of TestModelEngineApplication: the engine with the test models
+argus:
+  model-engine:
+    deployments:
+      - id: 1
+        model: mid-price
+        version: 1.0.0
+        instruments:
+          quotes: BINANCE:BTCUSDT
+        parameters:
+          max_spread: "5.00"
+      - id: 2
+        model: slice-volume
+        version: 1.0.0
+        instruments:
+          trades: BINANCE:BTCUSDT

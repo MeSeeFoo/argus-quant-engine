@@ -1,6 +1,6 @@
 # 0029. Models declare their windows, and the engine keeps what they need
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0034](0034-deployments-share-identical-windows.md)
 - **Date:** 2026-11-10
 - **Issues:** #111, #112
 - **Amends:** [0017](0017-multi-instrument-models-and-event-time.md)
