@@ -89,7 +89,7 @@ services:
       start_period: 15s
 
   postgres:
-    image: postgres:18.6
+    image: postgres:19.0
     ports:
       - "${POSTGRES_PORT:?set in .env}:5432"
     environment:
