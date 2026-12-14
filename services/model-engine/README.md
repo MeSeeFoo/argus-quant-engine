@@ -15,8 +15,8 @@ com.argus.modelengine
 │   ├── marketdata           MarketEvent, Trade, BestBidAsk (read-only views), MutableTrade, MutableBestBidAsk (their reused objects), AggressorSide, MarketEventType
 │   ├── feed                 Deduplicator, SequenceGapDetector: the reader's checks, which decide and leave the counting to the application
 │   ├── window               EventWindow (SlidingWindow, TumblingWindow), Window (the view models read), WindowDefinition
-│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), DeploymentId (which deployment, and its revision), DeployedModel and DeployedInput (a model bound to instruments and parameters)
-├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
+│   └── model                Model (Indicator, AlertRule), ModelOutput (IndicatorOutput and Alert: what they produce), OutputCopies (the only way to copy outputs, for the retry policy), AlertArming, configuration (ModelConfiguration and its InputDefinitions, OutputDefinitions and ParameterDefinitions: what a model declares), ModelInputs (what it reads) and MutableModelInputs, ModelParameters (a deployment's values), ModelCatalog (the models a deployment can name), DeploymentId (which deployment), DeploymentDefinition (what it runs, as plain data), DeployedModel and DeployedInput (a model bound to instruments and parameters)
+├── application              MarketDataService and MarketDataEventChecker (the reader's use case), MarketDataSlot, BackpressureStrategy and RingOverflowMechanism (a full ring), Deployer (from deployment definitions to deployed models), Evaluator (the evaluator agent), PublisherService (owner of the publishers: publishes the outputs and retries what fails), MarketDataCounters (what the metrics read)
 │   ├── runner               ModelRunner (IndicatorRunner, AlertRuleRunner): how the evaluator runs each deployed model and gets its output; RunnerCounters (what evaluating counts)
 │   ├── port.in              IngestMarketData (what the inbound adapter hands over)
 │   └── port.out             ModelOutputPublisher, with IndicatorPublisher and AlertPublisher (where outputs leave, with their OutputSource)
@@ -36,7 +36,7 @@ Spring builds the objects and starts the two agents, each on its own thread, thr
 
 ## Design
 
-The design of story 2.3, written before the code and refined as it is built. The reader agent on Aeron, its checks, the hand-off, the windows and the evaluator exist (#111); the model outputs and the deployments from configuration do not yet. The decisions and the alternatives discarded are in [ADR 0029](../../docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md).
+The design of story 2.3, written before the code and refined as it is built. The reader agent on Aeron, its checks, the hand-off, the windows and the evaluator exist (#111), and so do the model outputs and the deployments from configuration (#112); the models to deploy and the publishers do not yet. The decisions and the alternatives discarded are in [ADR 0029](../../docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md).
 
 Each model declares the windows it wants: over which instrument, which kind of event, and how many events. From that the engine works out at startup what to keep, and wakes each model when one of its windows fires.
 
@@ -90,6 +90,7 @@ At startup, once, on Spring's thread:
 sequenceDiagram
     autonumber
     participant Config as ModelEngineConfiguration
+    participant Deployer
     participant Evaluator
     participant Table as table[type][instrument]
     participant EventWindow
@@ -97,6 +98,9 @@ sequenceDiagram
     participant Runner as ModelRunner
     participant Publishing as PublisherService
 
+    Config->>Deployer: deploy(deployment definitions)
+    Note over Deployer: creates each model from the ModelCatalog<br/>and deploys it; any invalid one fails the startup
+    Deployer-->>Config: deployedModels
     Config->>Evaluator: new Evaluator(..., deployedModels, publisherService, runnerCounters)
     loop every DeployedModel, in deployment order
         loop every DeployedInput of the model
@@ -230,20 +234,34 @@ IndicatorConfiguration.builder()
     .build();
 ```
 
-And a deployment of it, from configuration until the UI can create them (#112):
+And a deployment of it, in the engine's configuration until the UI can create them:
 
 ```yaml
-deployments:
-  - id: 1                 # unique in the engine, for the deployment's whole life
-    revision: 1           # goes up each time its model version or parameters change
-    model: model-z
-    instruments:
-      quotes: EUREX:SAN   # input name -> instrument
-    parameters:
-      levels: 3           # parameter name -> value; one left out takes its default
+argus:
+  model-engine:
+    deployments:
+      - id: 1                 # never used before, not even by a deployment already removed
+        model: model-z
+        version: 1.0.0        # the exact version: there is no "latest"
+        instruments:
+          quotes: EUREX:SAN   # input name -> instrument
+        parameters:
+          levels: 3           # parameter name -> value; one left out takes its default
 ```
 
-**Deployment identity.** Every deployment has a [`DeploymentId`](src/main/java/com/argus/modelengine/domain/model/DeploymentId.java): its id, which stays for its whole life, and its revision, which goes up each time its model version or parameters change ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md)). Every output carries both, as the contracts' `deploymentId` and `deploymentRevision`, so any output can be traced to the code and parameters that produced it; the id is also the Kafka key of the outputs. Both start at 1, two deployments with the same id fail at startup, and every message about a deployment names it, such as `deployment 42 (revision 3): parameter 'period' is 5000, outside 1..1000`. Until the deployments topic of Phase 3, the configuration says which revision a deployment is.
+Quote a decimal parameter (`limit: "100.25"`): YAML reads an unquoted one as a `double`, which loses digits beyond the 15th or so.
+
+**From configuration to deployed models.** At startup the [`Deployer`](src/main/java/com/argus/modelengine/application/Deployer.java) creates each deployment's model from the [`ModelCatalog`](src/main/java/com/argus/modelengine/domain/model/ModelCatalog.java), by name and exact version, a new object each time, and deploys it. Every `Supplier<Model>` bean adds a model to the catalogue, and several versions of one can be there at once. If any deployment is invalid the engine does not start, and the message lists them all:
+
+```text
+invalid deployments: 2
+  deployment 2: model 'model-z' has no version '1.3.0'; available: [1.0.0, 1.1.0]
+  deployment 5: parameter 'levels' is 50, outside 1..10
+```
+
+**Deployment identity.** A deployment never changes: another version, instrument or parameter value is another deployment, with another id ([ADR 0032](../../docs/adr/0032-a-deployment-never-changes.md)). So its [`DeploymentId`](src/main/java/com/argus/modelengine/domain/model/DeploymentId.java), which every output carries as the contracts' `deploymentId`, is enough to trace an output to the code and parameters that produced it; it is also the Kafka key of the outputs. Ids start at 1, two deployments with the same id fail at startup, and every message about a deployment names it. The engine only sees the current configuration, so it cannot notice an edited deployment that kept its id: that is up to whoever edits it, until the BFF creates them.
+
+**Model version.** Every model has a name and a version, `MAJOR.MINOR.PATCH` ([`Model.version()`](src/main/java/com/argus/modelengine/domain/model/Model.java)): MAJOR for a change that breaks its deployments or the consumers of its outputs, MINOR for an addition they can ignore, PATCH for a fix that changes nothing the model declares. The catalogue rejects any other format, and two models with the same name and version, at startup.
 
 **What an output's message is built from.** Besides its values or its alert, `IndicatorValue` and `Alert` carry the trigger, the deployment and its instruments; the publisher adds its own `sequence` and `emitTimestamp`.
 
@@ -266,7 +284,7 @@ AlertRuleConfiguration.builder()
 - **Two types.** `INTEGER` holds a whole number; `DECIMAL` an exact `Decimal64` mantissa, like the outputs: a value with more than 8 decimals is refused, never rounded.
 - **Checked when the model is deployed.** [`DeployedModel.deploy`](src/main/java/com/argus/modelengine/domain/model/DeployedModel.java) takes the deployment's values by name; one left out takes its default. An unknown name, a value of the wrong type or one outside its range fails at startup with a message such as `parameter 'period' is 5000, outside 1..1000`, so a model never sees a value it does not allow.
 - **Read once.** The engine then calls the model's `configure(ModelParameters)`, before any evaluation. A model with parameters overrides it and keeps what it needs in its own fields, so evaluating never looks a parameter up by name; the default does nothing. `DeployedModel` keeps the resolved [`ModelParameters`](src/main/java/com/argus/modelengine/domain/model/ModelParameters.java), which print as `period=20, limit=100` for the logs.
-- **Fixed for the life of the process.** Changing them on a live deployment, within the same ranges, comes with the BFF in Phase 6.
+- **Fixed for the life of the deployment.** Other values are another deployment ([ADR 0032](../../docs/adr/0032-a-deployment-never-changes.md)).
 
 **Windows.** A model declares them, per instrument and kind of event, by number of events.
 
@@ -276,7 +294,7 @@ AlertRuleConfiguration.builder()
 - A window's "now" is the latest `exchangeTimestamp` of its input, never the system clock, and never goes backwards. Events are never reordered, so a replay gives the same result as the original run.
 - Bars are something a model may build from a window if it wants them. Another model can work on every tick instead, such as a mid price on each top-of-book update: a sliding window of one event.
 
-**Evaluation.** A deployment runs when one of its windows fires, on the evaluator thread: the evaluator records which input fired and calls `Model.evaluate(ModelInputs)`, where the model reads each input with `get(name)`, `trades(name)` or `bestBidAsks(name)`. A model that throws is counted and the evaluator carries on. Deployments from configuration arrive with #112. In the example, model Z runs every 100 top-of-book updates of A, and model Y on every trade and top-of-book update of B. A deployment on several instruments reads its other inputs as they are at that moment, and is told how old each one is ([ADR 0017](../../docs/adr/0017-multi-instrument-models-and-event-time.md)). The built-in models take microseconds; Python models, which may be slow or hang, will get an agent of their own in Phase 3 (see the ADR).
+**Evaluation.** A deployment runs when one of its windows fires, on the evaluator thread: the evaluator records which input fired and calls `Model.evaluate(ModelInputs)`, where the model reads each input with `get(name)`, `trades(name)` or `bestBidAsks(name)`. A model that throws is counted and the evaluator carries on. In the example, model Z runs every 100 top-of-book updates of A, and model Y on every trade and top-of-book update of B. A deployment on several instruments reads its other inputs as they are at that moment, and is told how old each one is ([ADR 0017](../../docs/adr/0017-multi-instrument-models-and-event-time.md)). The built-in models take microseconds; Python models, which may be slow or hang, will get an agent of their own in Phase 3 (see the ADR).
 
 **Outputs.** Every `IndicatorValue` goes out on Aeron. For Kafka, the evaluator copies it into a ring drained by a separate sender, which conflates per deployment and instrument on a monotonic clock, as it only limits how often the topic is written ([ADR 0018](../../docs/adr/0018-output-policy-of-the-durable-path.md)). Kafka never delays the evaluator ([ADR 0005](../../docs/adr/0005-the-engine-never-blocks-on-kafka.md)).
 

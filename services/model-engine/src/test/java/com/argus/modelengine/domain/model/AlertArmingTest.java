@@ -119,6 +119,11 @@ class AlertArmingTest {
     }
 
     @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
     protected @Nullable Alert evaluate(ModelInputs inputs) {
       return holds.charAt(step) == 'H' ? alert().raise(Alert.Severity.WARNING, "scripted") : null;
     }

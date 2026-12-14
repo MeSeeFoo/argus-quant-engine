@@ -198,7 +198,7 @@ public final class Evaluator implements Agent {
    * by it (ADR 0016). Startup only.
    *
    * @param deployedModels every deployed model
-   * @throws IllegalArgumentException if two share an id, whatever their revisions
+   * @throws IllegalArgumentException if two share an id
    */
   private static void checkUniqueIds(List<DeployedModel> deployedModels) {
     Set<Long> ids = new HashSet<>();

@@ -1,16 +1,25 @@
 package com.argus.modelengine.config;
 
 import com.argus.agent.AgentLifecycle;
-import com.argus.modelengine.application.*;
+import com.argus.modelengine.application.Deployer;
+import com.argus.modelengine.application.Evaluator;
+import com.argus.modelengine.application.MarketDataCounters;
+import com.argus.modelengine.application.MarketDataEventChecker;
+import com.argus.modelengine.application.MarketDataService;
+import com.argus.modelengine.application.PublisherService;
 import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
+import com.argus.modelengine.domain.model.Model;
+import com.argus.modelengine.domain.model.ModelCatalog;
 import java.util.List;
+import java.util.function.Supplier;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -107,9 +116,35 @@ class ModelEngineConfiguration {
   }
 
   /**
-   * The evaluator agent, on its own thread from start to shut down. It runs no deployment yet: they
-   * arrive from configuration with #112.
+   * The models a deployment can name: one per {@code Supplier<Model>} bean, which creates a new
+   * model object each time. None so far: the built-in models arrive with story 2.4.
    *
+   * @param factories every such bean
+   * @return the catalogue
+   */
+  @Bean
+  ModelCatalog modelCatalog(ObjectProvider<Supplier<Model>> factories) {
+    return new ModelCatalog(factories.orderedStream().toList());
+  }
+
+  /**
+   * What turns the configured deployments into deployed models.
+   *
+   * @param catalog the models a deployment can name
+   * @param instruments the engine's instruments
+   * @return the deployer
+   */
+  @Bean
+  Deployer deployer(ModelCatalog catalog, Instruments instruments) {
+    return new Deployer(catalog, instruments);
+  }
+
+  /**
+   * The evaluator agent, on its own thread from start to shut down, with every configured
+   * deployment. An invalid one fails the startup.
+   *
+   * @param properties the engine's properties, with the deployments
+   * @param deployer what deploys them
    * @param instruments the engine's instruments
    * @param marketDataService the ring to drain
    * @param publisherService where what the deployments produce is published
@@ -118,6 +153,8 @@ class ModelEngineConfiguration {
    */
   @Bean
   AgentLifecycle evaluatorAgent(
+      ModelEngineProperties properties,
+      Deployer deployer,
       Instruments instruments,
       MarketDataService marketDataService,
       PublisherService publisherService,
@@ -127,7 +164,7 @@ class ModelEngineConfiguration {
             marketDataService.newPoller(),
             marketDataService.ringOverflowMechanism(),
             instruments.size(),
-            List.of(),
+            deployer.deploy(properties.deploymentDefinitions()),
             publisherService,
             runnerCounters),
         new BackoffIdleStrategy());

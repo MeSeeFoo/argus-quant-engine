@@ -123,7 +123,7 @@ class HotPathAllocationTest {
     reader = new AeronMarketDataSource(subscription, instruments, service).agent();
     DeployedModel deployed =
         DeployedModel.deploy(
-            new DeploymentId(1, 1),
+            new DeploymentId(1),
             model,
             Map.of("trades", instruments.get(0), "quotes", instruments.get(0)),
             Map.of(),
@@ -285,6 +285,11 @@ class HotPathAllocationTest {
     @Override
     public String name() {
       return "summing";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
     }
 
     @Override

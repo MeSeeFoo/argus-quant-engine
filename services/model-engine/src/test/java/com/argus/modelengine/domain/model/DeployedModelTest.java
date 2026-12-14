@@ -24,7 +24,7 @@ class DeployedModelTest {
   private static final Instrument SAN = Instrument.parse("EUREX:SAN");
   private static final Instrument BBV = Instrument.parse("EUREX:BBV");
   private static final Instruments ENGINE_INSTRUMENTS = new Instruments(List.of(SAN, BBV));
-  private static final DeploymentId ID = new DeploymentId(1, 1);
+  private static final DeploymentId ID = new DeploymentId(1);
   private static final Map<String, BigDecimal> NO_PARAMETERS = Map.of();
   // What deploy resolves for a model without parameters
   private static final ModelParameters NONE = ModelParameters.resolve(List.of(), NO_PARAMETERS);
@@ -246,7 +246,7 @@ class DeployedModelTest {
                     ID, new Limits(), Map.of("trades", SAN), tooLong, ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
         .as("the message says which deployment is wrong")
-        .hasMessage("deployment 1 (revision 1): parameter 'period' is 5000, outside 1..1000");
+        .hasMessage("deployment 1: parameter 'period' is 5000, outside 1..1000");
   }
 
   @Test
@@ -299,13 +299,13 @@ class DeployedModelTest {
     assertThatThrownBy(
             () ->
                 DeployedModel.deploy(
-                    new DeploymentId(42, 3),
+                    new DeploymentId(42),
                     new ModelY(),
                     Map.of("trades", SAN),
                     NO_PARAMETERS,
                     ENGINE_INSTRUMENTS))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("deployment 42 (revision 3): no instrument for input 'quotes'");
+        .hasMessage("deployment 42: no instrument for input 'quotes'");
   }
 
   @Test
@@ -335,14 +335,11 @@ class DeployedModelTest {
   }
 
   @Test
-  void aDeploymentIdAndRevisionStartAtOne() {
-    assertThat(new DeploymentId(42, 3)).hasToString("deployment 42 (revision 3)");
-    assertThatThrownBy(() -> new DeploymentId(0, 1))
+  void aDeploymentIdStartsAtOne() {
+    assertThat(new DeploymentId(42)).hasToString("deployment 42");
+    assertThatThrownBy(() -> new DeploymentId(0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("a deployment id must be at least 1, was 0");
-    assertThatThrownBy(() -> new DeploymentId(42, 0))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("the revision of deployment 42 must be at least 1, was 0");
   }
 
   @Test
@@ -369,6 +366,11 @@ class DeployedModelTest {
     @Override
     public String name() {
       return "model-y";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
     }
 
     @Override
@@ -401,6 +403,11 @@ class DeployedModelTest {
     }
 
     @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
     protected void configure(ModelParameters parameters) {
       period = parameters.integer("period");
       limitMantissa = parameters.decimalMantissa("limit");
@@ -427,6 +434,11 @@ class DeployedModelTest {
     @Override
     public String name() {
       return "rule";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
     }
 
     @Override

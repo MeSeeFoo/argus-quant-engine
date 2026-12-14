@@ -14,9 +14,6 @@ final class Codecs {
 
   static final long MAX_INT64 = Long.MAX_VALUE;
 
-  /** Largest value of an SBE uint32; all bits set is reserved as the null value. */
-  static final long MAX_UINT32 = 0xFFFF_FFFEL;
-
   /** 65 432.10123456, a realistic BTCUSDT price at scale 1e-8. */
   static final long BTC_PRICE = 6_543_210_123_456L;
 

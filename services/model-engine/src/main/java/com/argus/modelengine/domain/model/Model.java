@@ -24,4 +24,22 @@ public sealed interface Model permits Indicator, AlertRule {
    * @return the name, such as {@code "mid-price"}
    */
   String name();
+
+  /**
+   * The version of the model's code, as {@code MAJOR.MINOR.PATCH}. Every change to the model raises
+   * it, never lowers it, and starts the numbers after the raised one again at 0:
+   *
+   * <ul>
+   *   <li>MAJOR: a change that breaks its deployments or the consumers of its outputs, such as
+   *       renaming an input, removing an output or narrowing a parameter's range.
+   *   <li>MINOR: an addition they can ignore, such as a new parameter with a default.
+   *   <li>PATCH: a fix that changes nothing the model declares.
+   * </ul>
+   *
+   * <p>Read once, at startup, by the {@link ModelCatalog}, which rejects any other format. A
+   * deployment names the exact version it runs.
+   *
+   * @return the version, such as {@code "1.4.2"}: three numbers without leading zeros
+   */
+  String version();
 }

@@ -15,6 +15,10 @@ option java_package = "com.argus.contracts.proto.alerts.v1";
 //
 // Kafka key: the deployment id in decimal (e.g. "42").
 message Alert {
+  // Revision of the deployment, removed: a deployment never changes (ADR 0032).
+  reserved 6;
+  reserved "deployment_revision";
+
   // Monotonic per publisher, starts at 1; consumers use it for gap detection and deduplication.
   uint64 sequence = 1;
   // Sequence of the input event that triggered the evaluation.
@@ -25,8 +29,6 @@ message Alert {
   int64 emit_timestamp = 4;
   // Deployment that raised the alert.
   int64 deployment_id = 5;
-  // Revision of the deployment: model version and parameters.
-  uint32 deployment_revision = 6;
   // How urgent the alert is.
   Severity severity = 7;
   // Instruments the alert refers to, in slot order.

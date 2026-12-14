@@ -6,13 +6,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Where a deployment's outputs come from, as their messages say it: the deployment, with its
- * revision, and the instruments its outputs refer to, the fields of the contracts' {@code
- * IndicatorValue} and {@code Alert} that are the same for every output of a deployment. It never
- * changes while the deployment runs, so the engine builds it once, at startup, and hands it to the
- * publishers with every output. Immutable.
+ * Where a deployment's outputs come from, as their messages say it: the deployment and the
+ * instruments its outputs refer to, the fields of the contracts' {@code IndicatorValue} and {@code
+ * Alert} that are the same for every output of a deployment. It never changes while the deployment
+ * runs, so the engine builds it once, at startup, and hands it to the publishers with every output.
+ * Immutable.
  *
- * @param deployment the deployment and its revision
+ * @param deployment the deployment
  * @param instruments the distinct instruments its inputs read, in the order of the first input that
  *     reads each: a model with trades and top of book of one instrument refers to it once, a spread
  *     to its two legs in their order

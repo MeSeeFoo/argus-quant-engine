@@ -45,11 +45,11 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0011](0011-user-models-in-python-on-graalpy.md) | User models in Python, run in-process on GraalPy | Proposed |
 | [0012](0012-distribute-model-state-through-compacted-topics.md) | Distribute model state through compacted Kafka topics | Accepted |
 | [0013](0013-trunk-based-development-without-a-develop-branch.md) | Trunk-based development without a `develop` branch | Accepted |
-| [0014](0014-one-model-engine-for-alert-rules-and-indicators.md) | One model engine for alert rules and indicators | Accepted, amended by 0030 |
+| [0014](0014-one-model-engine-for-alert-rules-and-indicators.md) | One model engine for alert rules and indicators | Accepted, amended by 0030 and 0032 |
 | [0015](0015-built-in-models-in-java-behind-the-same-contract.md) | Built-in models in Java, behind the same contract | Accepted |
 | [0016](0016-distribute-deployments-with-a-kafka-consumer-group.md) | Distribute deployments with a Kafka consumer group | Accepted |
 | [0017](0017-multi-instrument-models-and-event-time.md) | Multi-instrument models, chained indicators and event time | Accepted, amended by 0029 |
-| [0018](0018-output-policy-of-the-durable-path.md) | Output policy of the durable path | Accepted |
+| [0018](0018-output-policy-of-the-durable-path.md) | Output policy of the durable path | Accepted, amended by 0032 |
 | [0019](0019-a-global-panic-button-for-models.md) | A global PANIC button for models | Accepted |
 | [0020](0020-the-notification-dispatcher-only-notifies.md) | The notification dispatcher only notifies | Accepted |
 | [0021](0021-run-everything-on-fargate-with-aeron-over-udp.md) | Run everything on Fargate, with Aeron over UDP | Accepted |
@@ -63,3 +63,4 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0029](0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md) | Models declare their windows, and the engine keeps what they need | Accepted |
 | [0030](0030-model-outputs-are-exact-decimal64-mantissas.md) | Model outputs are exact `Decimal64` mantissas | Accepted |
 | [0031](0031-the-engine-detects-lost-market-data-from-the-gateways-sequence-only.md) | The engine detects lost market data from the gateway's sequence only | Accepted |
+| [0032](0032-a-deployment-never-changes.md) | A deployment never changes | Accepted |

@@ -7,6 +7,8 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * A model bound to its instruments and parameters, as the engine runs it (ADR 0014): which
@@ -15,7 +17,7 @@ import java.util.Map;
  * an id and a model object of its own, since the object holds the deployment's outputs, parameters
  * and state. Created at startup with {@link #deploy}. Immutable.
  *
- * @param id which deployment it is, and its revision
+ * @param id which deployment it is
  * @param model the model to evaluate
  * @param inputs its inputs, in the order the model declared them, at least one
  * @param parameters the values of its parameters, checked against the ranges it declares
@@ -56,8 +58,7 @@ public record DeployedModel(
    * declares. Then it allocates the deployment's outputs and gives them to the model, and lets the
    * model read its parameters. Startup only.
    *
-   * @param id which deployment it is, and its revision: every message of a deployment that fails
-   *     starts with it
+   * @param id which deployment it is: every message of a deployment that fails starts with it
    * @param model the model, an object no other deployment uses
    * @param instruments the deployment's choice: the instrument of each input, by input name
    * @param parameters the deployment's values, by parameter name; a parameter left out takes its
@@ -132,9 +133,11 @@ public record DeployedModel(
       }
       deployed.add(new DeployedInput(input, instrument, instrumentId));
     }
-    if (instruments.size() != deployed.size()) {
+    Set<String> unknown = new TreeSet<>(instruments.keySet());
+    deployed.forEach(input -> unknown.remove(input.name()));
+    if (!unknown.isEmpty()) {
       throw new IllegalArgumentException(
-          "instruments given for inputs the model does not declare: " + instruments.keySet());
+          "instruments given for inputs the model does not declare: " + unknown);
     }
     ModelParameters values =
         ModelParameters.resolve(model.modelConfiguration().parameters(), parameters);

@@ -160,7 +160,7 @@ class OversoldInUptrend(AlertRule):
 - **Built-in models** (SMA, EMA, RSI, ATR, VWAP, Bollinger bands…) are implemented in Java and exposed to Python as read-only views, so the expensive work stays on the zero-allocation path.
 - **Incremental maths in pure Python** (z-scores, rolling regressions, Kalman filters, GARCH updates…) runs well: GraalPy JIT-compiles pure Python code.
 - **`argus.math`:** vetted numerical functions (for example linear algebra and statistics) implemented in Java and explicitly exposed to the sandbox. This replaces NumPy, which cannot run inside the sandbox.
-- **Model calibration** (fitting a GARCH, training a model, optimising parameters) belongs in [`argus-quant-lab`](#-components). The lab sends the calibrated parameters to the deployment, within the ranges the model declares.
+- **Model calibration** (fitting a GARCH, training a model, optimising parameters) belongs in [`argus-quant-lab`](#-components). The calibrated parameters, within the ranges the model declares, become a new deployment that replaces the old one.
 
 ### Embedded sandbox (GraalPy)
 
@@ -175,12 +175,12 @@ Models run **in-process** through the GraalVM Polyglot API, with GraalPy as the 
 ### Model lifecycle
 
 1. A model is created and validated through `argus-bff` (syntax check, `ModelConfiguration`, a dry run in the sandbox) and stored, versioned, in PostgreSQL. It is published to the compacted topic `argus.models.v1`.
-2. A **deployment** binds a model version to instruments and parameters, and is published to `argus.model-deployments.v1`. Every change bumps its revision, and every output carries it.
+2. A **deployment** binds a model version to instruments and parameters, and is published to `argus.model-deployments.v1`. It never changes: another version or other parameters are a new deployment, and every output carries the deployment's id ([ADR 0032](docs/adr/0032-a-deployment-never-changes.md)).
 3. Engine instances share the deployments through a Kafka consumer group: each one warms up and runs the deployments of its partitions, outside the hot path. On restart or rebalance, state is rebuilt from the compacted topics and recent data ([ADR 0016](docs/adr/0016-distribute-deployments-with-a-kafka-consumer-group.md)).
 
 ### Outputs on the durable path
 
-Every output goes to the fast path. On Kafka, **every alert** is published, while **indicator values are conflated**: the latest value per deployment and instrument, at most once per interval and only if it changed. Any value can be recomputed from the archived ticks and the deployment revision ([ADR 0018](docs/adr/0018-output-policy-of-the-durable-path.md)).
+Every output goes to the fast path. On Kafka, **every alert** is published, while **indicator values are conflated**: the latest value per deployment and instrument, at most once per interval and only if it changed. Any value can be recomputed from the archived ticks and its deployment ([ADR 0018](docs/adr/0018-output-policy-of-the-durable-path.md)).
 
 ### PANIC button
 

@@ -139,7 +139,7 @@ class EvaluatorTest {
     assertThat(publishedTriggerTimestamps).containsExactly(11L, 21L);
     assertThat(publishedSources)
         .as("trades and quotes of one instrument: it is listed once")
-        .containsOnly(new OutputSource(new DeploymentId(1, 1), List.of(SAN)));
+        .containsOnly(new OutputSource(new DeploymentId(1), List.of(SAN)));
   }
 
   @Test
@@ -300,7 +300,7 @@ class EvaluatorTest {
     evaluator.doWork();
 
     assertThat(output)
-        .contains("Model recording of deployment 1 (revision 1) threw while evaluating")
+        .contains("Model recording of deployment 1 threw while evaluating")
         .contains("(1 so far")
         .contains("deliberate failure")
         .doesNotContain("(2 so far");
@@ -359,21 +359,20 @@ class EvaluatorTest {
   void rejectsTwoDeploymentsWithTheSameId() {
     DeployedModel first =
         DeployedModel.deploy(
-            new DeploymentId(7, 1),
+            new DeploymentId(7),
             new RecordingModel(modelZ),
             Map.of("quotes", SAN),
             Map.of(),
             instruments);
     DeployedModel second =
         DeployedModel.deploy(
-            new DeploymentId(7, 2),
+            new DeploymentId(7),
             new RecordingModel(modelZ),
             Map.of("quotes", BBV),
             Map.of(),
             instruments);
 
     assertThatThrownBy(() -> evaluator(first, second))
-        .as("whatever their revisions")
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("deployment 7 is configured twice");
   }
@@ -390,7 +389,7 @@ class EvaluatorTest {
 
   private DeployedModel deploy(Model model, Map<String, Instrument> bindings) {
     // Each deployment with an id of its own, as the engine requires
-    DeploymentId id = new DeploymentId(nextDeploymentId++, 1);
+    DeploymentId id = new DeploymentId(nextDeploymentId++);
     return DeployedModel.deploy(id, model, bindings, Map.of(), instruments);
   }
 
@@ -446,6 +445,11 @@ class EvaluatorTest {
     }
 
     @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
     protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       if (fail) {
         throw new IllegalStateException("deliberate failure");
@@ -482,6 +486,11 @@ class EvaluatorTest {
     @Override
     public String name() {
       return "recording-rule";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
     }
 
     @Override

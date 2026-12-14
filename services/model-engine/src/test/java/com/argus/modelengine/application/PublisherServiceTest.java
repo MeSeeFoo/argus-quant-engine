@@ -34,7 +34,7 @@ class PublisherServiceTest {
 
   private static final Instrument SAN = Instrument.parse("EUREX:SAN");
   private static final Instruments INSTRUMENTS = new Instruments(List.of(SAN));
-  private static final DeploymentId ID = new DeploymentId(1, 1);
+  private static final DeploymentId ID = new DeploymentId(1);
 
   private final Transport aeron = new Transport();
   private final Transport kafka = new Transport();
@@ -234,7 +234,7 @@ class PublisherServiceTest {
         .hasMessageContaining("not registered");
     assertThatThrownBy(() -> service.register(deployed))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("deployment 1 (revision 1) is already registered");
+        .hasMessage("deployment 1 is already registered");
   }
 
   @Test
@@ -309,6 +309,11 @@ class PublisherServiceTest {
     }
 
     @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
     protected @Nullable Alert evaluate(ModelInputs inputs) {
       // Never evaluated here
       return null;
@@ -337,6 +342,11 @@ class PublisherServiceTest {
     @Override
     public String name() {
       return "values";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
     }
 
     @Override
