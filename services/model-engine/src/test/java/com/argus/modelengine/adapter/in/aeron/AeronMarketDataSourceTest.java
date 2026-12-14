@@ -19,6 +19,8 @@ import io.aeron.ExclusivePublication;
 import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -220,6 +222,38 @@ class AeronMarketDataSourceTest {
     assertThat(output)
         .contains("Ignored a message of an instrument the engine does not handle")
         .contains("(1 so far");
+  }
+
+  @Test
+  void exposesWhatItRejectsAsMetricsByReason() {
+    SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    new AeronInputConfiguration().aeronInputMetrics(source).bindTo(registry);
+
+    publishTrade("SOLUSDT", 1, Side.BUY);
+    publishTrade("BTCUSDT", 2, Side.NULL_VAL);
+    publishTrade("BTCUSDT", 3, Side.NULL_VAL);
+    header
+        .wrap(buffer, 0)
+        .blockLength(0)
+        .templateId(77)
+        .schemaId(TradeDecoder.SCHEMA_ID)
+        .version(0);
+    for (int i = 0; i < 3; i++) {
+      publish(MessageHeaderEncoder.ENCODED_LENGTH);
+    }
+    readMessages(6);
+
+    assertThat(rejected(registry, "unknown_instrument")).isEqualTo(1);
+    assertThat(rejected(registry, "malformed")).isEqualTo(2);
+    assertThat(rejected(registry, "unsupported")).isEqualTo(3);
+  }
+
+  private static double rejected(MeterRegistry registry, String reason) {
+    return registry
+        .get("argus.engine.messages.rejected")
+        .tag("reason", reason)
+        .functionCounter()
+        .count();
   }
 
   private void publishTrade(String symbol, long sequence, Side side) {

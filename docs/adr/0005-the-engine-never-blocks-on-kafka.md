@@ -1,6 +1,6 @@
 # 0005. The engine never blocks on Kafka
 
-- **Status:** Accepted, amended by [0027](0027-the-feed-gateway-publishes-market-data-on-both-paths.md)
+- **Status:** Accepted, amended by [0027](0027-the-feed-gateway-publishes-market-data-on-both-paths.md) and [0035](0035-each-model-chooses-what-happens-to-an-output-that-cannot-be-published.md)
 - **Date:** 2026-10-14
 - **Issues:** #3, #11
 

@@ -3,11 +3,11 @@ package com.argus.modelengine.application;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Everything the engine's application counts, what the metrics read: market data lost before it
- * arrived or dropped by the reader's checks, events the ring lost, and evaluations that failed.
- * Written by the reader, through {@link MarketDataEventChecker} and {@link MarketDataService}, and
- * by the {@link Evaluator}; read from any thread. What an adapter rejects before handing it over is
- * counted by that adapter.
+ * Everything the engine counts about the market data it reads, what the metrics read: messages lost
+ * before they arrived, events dropped by the reader's checks, and events the ring lost. Written by
+ * the reader, through {@link MarketDataEventChecker} and {@link MarketDataService}, and by the
+ * {@link Evaluator}; read from any thread. What an adapter rejects before handing it over is
+ * counted by that adapter, and evaluations that fail by the runners.
  *
  * <p>The {@code count} methods allocate nothing and return the new total, which a rate-limited log
  * can report.
@@ -20,7 +20,6 @@ public final class MarketDataCounters {
   private final AtomicLong duplicateBestBidAsks = new AtomicLong();
   private final AtomicLong droppedEvents = new AtomicLong();
   private final AtomicLong skippedEvents = new AtomicLong();
-  private final AtomicLong failedEvaluations = new AtomicLong();
 
   /**
    * Publisher sessions seen: one per gateway that started sending, or took over.
@@ -77,15 +76,6 @@ public final class MarketDataCounters {
   }
 
   /**
-   * Evaluations that threw, of every model.
-   *
-   * @return the count since the engine started
-   */
-  public long failedEvaluations() {
-    return failedEvaluations.get();
-  }
-
-  /**
    * Counts a publisher session that started. Reader thread.
    *
    * @return the count, this one included
@@ -139,14 +129,5 @@ public final class MarketDataCounters {
    */
   long countSkippedEvents(long events) {
     return skippedEvents.addAndGet(events);
-  }
-
-  /**
-   * Counts an evaluation that threw. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countFailedEvaluation() {
-    return failedEvaluations.incrementAndGet();
   }
 }

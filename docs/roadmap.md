@@ -69,10 +69,10 @@ Agents can be refined or added as later phases arrive. The frontend agent, for i
 
 - **`argus-quant-lab`:** JupyterLab with pandas, NumPy and SciPy, reading the market data stored in QuestDB.
 - Example notebooks: exploratory analysis, backtesting a model on historical data, and calibrating a model (for example a GARCH).
-- Calibrated parameters update a deployment through the BFF, within the ranges the model declares, and live deployments pick them up without being redeployed.
+- Calibrated parameters, within the ranges the model declares, create a new deployment through the BFF, which replaces the live one without restarting the engine ([ADR 0032](adr/0032-a-deployment-never-changes.md)).
 - **Demo model: a US stock valued in euros.** Combines a US stock (replayed by the feed player) with EUR/USD (Binance's EURUSDT as a proxy) to show the stock's value for a trader in Madrid, both at mid and at executable prices. It adds the theoretical EUR/USD forward by covered interest parity, with interest rates calibrated in the lab, compared with a quoted future.
 
-**Done when:** a parameter calibrated in a notebook changes the behaviour of a live deployment.
+**Done when:** a parameter calibrated in a notebook reaches the running engine, in a deployment that replaces the previous one.
 
 ## Phase 5 · API & UI
 

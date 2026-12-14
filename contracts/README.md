@@ -90,13 +90,13 @@ Mid price and spread are derived values and are computed by the engine.
 | 16 | `triggerExchangeTimestamp` | `EpochNanos` | Event time of the triggering input |
 | 24 | `emitTimestamp` | `EpochNanos` | Time the engine published the value |
 | 32 | `deploymentId` | `int64` | Deployment that produced the value |
-| 40 | `deploymentRevision` | `uint32` | Revision of the deployment (model version and parameters) |
+| 40 | | 4 bytes | Padding, declared as `blockLength="44"` |
 | group 9 | `valueMantissas` | `Decimal64` per entry | One entry per output declared in `ModelConfiguration`, in order; `Long.MIN_VALUE` while the model does not have enough data |
 | group 8 | `instruments` | `venue` + `symbol` per entry | Instruments the value refers to, in slot order |
 
-`valueMantissas` comes first so that its mantissas start 8-byte aligned (8 + 44 + 4 = 56); `SchemaTest` checks it. Id 7 was the `values` group of `double`s, replaced in [ADR 0030](../docs/adr/0030-model-outputs-are-exact-decimal64-mantissas.md); it is never reused.
+`valueMantissas` comes first, after 4 bytes of padding, so that its mantissas start 8-byte aligned (8 + 44 + 4 = 56); `SchemaTest` checks it. Two ids are retired and never reused: 6 was `deploymentRevision`, removed by [ADR 0032](../docs/adr/0032-a-deployment-never-changes.md), in `Alert` too, and 7 the `values` group of `double`s, replaced in [ADR 0030](../docs/adr/0030-model-outputs-are-exact-decimal64-mantissas.md).
 
-**`Alert`** (45 bytes + group + text)
+**`Alert`** (41 bytes + group + text)
 
 | Offset | Field | Type | Meaning |
 | --: | :--- | :--- | :--- |
@@ -105,12 +105,11 @@ Mid price and spread are derived values and are computed by the engine.
 | 16 | `triggerExchangeTimestamp` | `EpochNanos` | Event time of the triggering input |
 | 24 | `emitTimestamp` | `EpochNanos` | Time the engine published the alert |
 | 32 | `deploymentId` | `int64` | Deployment that raised the alert |
-| 40 | `deploymentRevision` | `uint32` | Revision of the deployment (model version and parameters) |
-| 44 | `severity` | `Severity` | How urgent the alert is |
+| 40 | `severity` | `Severity` | How urgent the alert is |
 | group 8 | `instruments` | `venue` + `symbol` per entry | Instruments the alert refers to, in slot order |
 | data 9 | `message` | `varStringEncoding` | Human-readable message |
 
-Groups and text must be written and read in this order, after the fixed fields. The deployment revision traces every output back to the exact code and parameters that produced it.
+Groups and text must be written and read in this order, after the fixed fields. A deployment never changes, so its id traces every output back to the exact code and parameters that produced it ([ADR 0032](../docs/adr/0032-a-deployment-never-changes.md)). *Slot order* means the distinct instruments of the deployment's inputs, in the order of the first input that reads each ([ADR 0033](../docs/adr/0033-the-engine-owns-what-a-model-produces.md)).
 
 **`Heartbeat`** (16 bytes)
 
@@ -228,7 +227,7 @@ Every message mirrors its SBE counterpart field by field, and **its field number
 | 3 | `trigger_exchange_timestamp` | timestamp | Event time of the triggering input |
 | 4 | `emit_timestamp` | timestamp | Time the engine published the value |
 | 5 | `deployment_id` | `int64` | Deployment that produced the value |
-| 6 | `deployment_revision` | `uint32` | Revision of the deployment |
+| 6 | | reserved | Was `deployment_revision`, `uint32`, until [ADR 0032](../docs/adr/0032-a-deployment-never-changes.md) |
 | 7 | | reserved | Was `values`, `repeated double`, until [ADR 0030](../docs/adr/0030-model-outputs-are-exact-decimal64-mantissas.md) |
 | 8 | `instruments` | `repeated Instrument` | `venue` (1) and `symbol` (2), in slot order |
 | 9 | `value_mantissas` | `repeated int64` | Outputs in the order declared in `ModelConfiguration`, as decimals with scale 10⁻⁸; `Long.MIN_VALUE` while warming up |
@@ -242,7 +241,7 @@ Every message mirrors its SBE counterpart field by field, and **its field number
 | 3 | `trigger_exchange_timestamp` | timestamp | Event time of the triggering input |
 | 4 | `emit_timestamp` | timestamp | Time the engine published the alert |
 | 5 | `deployment_id` | `int64` | Deployment that raised the alert |
-| 6 | `deployment_revision` | `uint32` | Revision of the deployment |
+| 6 | | reserved | Was `deployment_revision`, `uint32`, until [ADR 0032](../docs/adr/0032-a-deployment-never-changes.md) |
 | 7 | `severity` | `Severity` | `SEVERITY_INFO = 1`, `SEVERITY_WARNING = 2`, `SEVERITY_CRITICAL = 3` |
 | 8 | `instruments` | `repeated Instrument` | `venue` (1) and `symbol` (2), in slot order |
 | 9 | `message` | `string` | Human-readable message |

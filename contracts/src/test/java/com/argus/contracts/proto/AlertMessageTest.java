@@ -19,9 +19,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class AlertMessageTest {
 
-  /** Largest uint32, read back as a negative int in Java. */
-  private static final int MAX_UINT32 = -1;
-
   static Stream<Alert> alerts() {
     return Stream.of(
         alert(
@@ -30,7 +27,6 @@ class AlertMessageTest {
             TIMESTAMP,
             TIMESTAMP + 2_300_000,
             7,
-            3,
             Severity.SEVERITY_WARNING,
             List.of(instrument("BINANCE", "BTCUSDT")),
             "RSI(14) below 30 in an uptrend"),
@@ -40,7 +36,6 @@ class AlertMessageTest {
             Long.MAX_VALUE,
             Long.MAX_VALUE,
             Long.MAX_VALUE,
-            MAX_UINT32,
             Severity.SEVERITY_CRITICAL,
             List.of(instrument(MAX_VENUE, MAX_SYMBOL), instrument("BINANCE", "ETHUSDT")),
             "Spread BTC/ETH > 3σ · ñ €"),
@@ -50,7 +45,6 @@ class AlertMessageTest {
             Long.MIN_VALUE,
             Long.MIN_VALUE,
             Long.MIN_VALUE,
-            0,
             Severity.SEVERITY_INFO,
             List.of(),
             ""));
@@ -81,7 +75,6 @@ class AlertMessageTest {
       long triggerExchangeTimestamp,
       long emitTimestamp,
       long deploymentId,
-      int deploymentRevision,
       Severity severity,
       List<Instrument> instruments,
       String message) {
@@ -91,7 +84,6 @@ class AlertMessageTest {
         .setTriggerExchangeTimestamp(triggerExchangeTimestamp)
         .setEmitTimestamp(emitTimestamp)
         .setDeploymentId(deploymentId)
-        .setDeploymentRevision(deploymentRevision)
         .setSeverity(severity)
         .addAllInstruments(instruments)
         .setMessage(message)

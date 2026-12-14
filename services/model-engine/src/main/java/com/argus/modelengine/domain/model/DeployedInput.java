@@ -2,6 +2,7 @@ package com.argus.modelengine.domain.model;
 
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.marketdata.MarketEventType;
+import com.argus.modelengine.domain.model.configuration.InputDefinition;
 
 /**
  * One input of a deployment: what the model declared for it, joined with the instrument the

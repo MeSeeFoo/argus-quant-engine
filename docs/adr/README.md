@@ -36,7 +36,7 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0002](0002-maven-multi-module-build-on-java-25.md) | Maven multi-module build on Java 25 | Accepted |
 | [0003](0003-dual-path-streaming.md) | Dual-path streaming: Aeron + SBE and Kafka + Protobuf | Accepted, amended by 0021 and 0027 |
 | [0004](0004-canonical-message-contracts.md) | Canonical message contracts | Accepted, amended by 0014 and 0030 |
-| [0005](0005-the-engine-never-blocks-on-kafka.md) | The engine never blocks on Kafka | Accepted, amended by 0027 |
+| [0005](0005-the-engine-never-blocks-on-kafka.md) | The engine never blocks on Kafka | Accepted, amended by 0027 and 0035 |
 | [0006](0006-archive-every-tick-and-compute-candles-on-request.md) | Archive every tick and compute candles on request | Accepted, amended by 0027 |
 | [0007](0007-questdb-for-time-series-storage.md) | QuestDB for time-series storage | Accepted |
 | [0008](0008-apicurio-as-schema-registry-in-every-environment.md) | Apicurio as schema registry in every environment | Accepted |
@@ -45,11 +45,11 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0011](0011-user-models-in-python-on-graalpy.md) | User models in Python, run in-process on GraalPy | Proposed |
 | [0012](0012-distribute-model-state-through-compacted-topics.md) | Distribute model state through compacted Kafka topics | Accepted |
 | [0013](0013-trunk-based-development-without-a-develop-branch.md) | Trunk-based development without a `develop` branch | Accepted |
-| [0014](0014-one-model-engine-for-alert-rules-and-indicators.md) | One model engine for alert rules and indicators | Accepted, amended by 0030 |
+| [0014](0014-one-model-engine-for-alert-rules-and-indicators.md) | One model engine for alert rules and indicators | Accepted, amended by 0030, 0032 and 0033 |
 | [0015](0015-built-in-models-in-java-behind-the-same-contract.md) | Built-in models in Java, behind the same contract | Accepted |
 | [0016](0016-distribute-deployments-with-a-kafka-consumer-group.md) | Distribute deployments with a Kafka consumer group | Accepted |
 | [0017](0017-multi-instrument-models-and-event-time.md) | Multi-instrument models, chained indicators and event time | Accepted, amended by 0029 |
-| [0018](0018-output-policy-of-the-durable-path.md) | Output policy of the durable path | Accepted |
+| [0018](0018-output-policy-of-the-durable-path.md) | Output policy of the durable path | Accepted, amended by 0032 and 0035 |
 | [0019](0019-a-global-panic-button-for-models.md) | A global PANIC button for models | Accepted |
 | [0020](0020-the-notification-dispatcher-only-notifies.md) | The notification dispatcher only notifies | Accepted |
 | [0021](0021-run-everything-on-fargate-with-aeron-over-udp.md) | Run everything on Fargate, with Aeron over UDP | Accepted |
@@ -60,6 +60,10 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0026](0026-regulatory-archive-for-mifid-ii.md) | Regulatory archive for MiFID II | Accepted, not implemented |
 | [0027](0027-the-feed-gateway-publishes-market-data-on-both-paths.md) | The feed gateway publishes market data on both paths | Accepted |
 | [0028](0028-the-feed-player-records-sessions-from-the-gateway.md) | The feed player records sessions from the gateway | Accepted |
-| [0029](0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md) | Models declare their windows, and the engine keeps what they need | Accepted |
+| [0029](0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md) | Models declare their windows, and the engine keeps what they need | Accepted, amended by 0034 |
 | [0030](0030-model-outputs-are-exact-decimal64-mantissas.md) | Model outputs are exact `Decimal64` mantissas | Accepted |
 | [0031](0031-the-engine-detects-lost-market-data-from-the-gateways-sequence-only.md) | The engine detects lost market data from the gateway's sequence only | Accepted |
+| [0032](0032-a-deployment-never-changes.md) | A deployment never changes | Accepted |
+| [0033](0033-the-engine-owns-what-a-model-produces.md) | The engine owns what a model produces | Accepted |
+| [0034](0034-deployments-share-identical-windows.md) | Deployments share identical windows | Accepted |
+| [0035](0035-each-model-chooses-what-happens-to-an-output-that-cannot-be-published.md) | Each model chooses what happens to an output that cannot be published | Accepted |

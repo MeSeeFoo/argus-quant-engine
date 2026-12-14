@@ -35,21 +35,19 @@ final class SlidingWindow<E extends MarketEvent> extends EventWindow<E> {
   /**
    * Creates an empty window.
    *
-   * @param name the name of the model's input it serves
    * @param eventType the kind of event it holds
-   * @param definition what the model declared: a sliding window of a positive count and a slide
+   * @param definition what the models declared: a sliding window of a positive count and a slide
    * @param arrays creates arrays of the event's own type, so a model can read them as such
    * @param factory creates the mutable copies
    * @param copier copies an event into one of them
    */
   SlidingWindow(
-      String name,
       MarketEventType eventType,
       WindowDefinition definition,
       IntFunction<E[]> arrays,
       Supplier<? extends E> factory,
       Copier<E> copier) {
-    super(name, eventType, definition, arrays, factory, copier);
+    super(eventType, definition, arrays, factory, copier);
     this.copies = newArray(true);
     this.ordered = newArray(false);
     this.slide = definition.slide();

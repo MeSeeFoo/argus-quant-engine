@@ -49,4 +49,20 @@ public interface ModelInputs {
    * @return its name
    */
   String fired();
+
+  /**
+   * The event that triggered this evaluation: the one whose window fired. The engine publishes it
+   * with the output, as {@code triggerSequence}.
+   *
+   * @return the gateway's {@code sequence} of that event
+   */
+  long triggerSequence();
+
+  /**
+   * When the event that triggered this evaluation happened at the venue: the evaluation's event
+   * time (ADR 0017). The engine publishes it with the output, as {@code triggerExchangeTimestamp}.
+   *
+   * @return that event's {@code exchangeTimestamp}, in epoch nanoseconds
+   */
+  long triggerExchangeTimestamp();
 }
