@@ -5,6 +5,8 @@ import com.argus.modelengine.application.port.in.IngestMarketData;
 import com.argus.modelengine.domain.instrument.Instruments;
 import io.aeron.Aeron;
 import io.aeron.Subscription;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,5 +71,33 @@ class AeronInputConfiguration {
   @Bean
   AgentLifecycle readerAgent(AeronMarketDataSource source) {
     return new AgentLifecycle(source.agent(), new BackoffIdleStrategy());
+  }
+
+  /**
+   * Publishes the adapter's counters as metrics.
+   *
+   * @param source the source that counts
+   * @return the binder that registers them
+   */
+  @Bean
+  MeterBinder aeronInputMetrics(AeronMarketDataSource source) {
+    return registry -> {
+      AeronInputCounters counters = source.counters();
+      FunctionCounter.builder(
+              "argus.engine.messages.rejected", counters, AeronInputCounters::unknownInstruments)
+          .description("Messages read from the gateway but not handed over as events")
+          .tag("reason", "unknown_instrument")
+          .register(registry);
+      FunctionCounter.builder(
+              "argus.engine.messages.rejected", counters, AeronInputCounters::malformed)
+          .description("Messages read from the gateway but not handed over as events")
+          .tag("reason", "malformed")
+          .register(registry);
+      FunctionCounter.builder(
+              "argus.engine.messages.rejected", counters, AeronInputCounters::unsupported)
+          .description("Messages read from the gateway but not handed over as events")
+          .tag("reason", "unsupported")
+          .register(registry);
+    };
   }
 }

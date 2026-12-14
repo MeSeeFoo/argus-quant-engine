@@ -36,7 +36,7 @@ class SchemaTest {
             IndicatorValueEncoder.BLOCK_LENGTH,
             11,
             44),
-        Arguments.of("Alert", AlertEncoder.TEMPLATE_ID, AlertEncoder.BLOCK_LENGTH, 12, 45),
+        Arguments.of("Alert", AlertEncoder.TEMPLATE_ID, AlertEncoder.BLOCK_LENGTH, 12, 41),
         Arguments.of(
             "Heartbeat", HeartbeatEncoder.TEMPLATE_ID, HeartbeatEncoder.BLOCK_LENGTH, 99, 16));
   }
@@ -88,7 +88,7 @@ class SchemaTest {
     }
   }
 
-  /** The values group comes first so that its mantissas start 8-byte aligned. */
+  /** The values group comes first, after the padding that makes its mantissas 8-byte aligned. */
   @Test
   void indicatorValuesAreEightByteAligned() {
     int firstValue =

@@ -4,18 +4,22 @@ import static com.argus.modelengine.application.TestMarketData.trade;
 import static com.argus.modelengine.domain.marketdata.MarketEventType.TRADE;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.argus.modelengine.application.runner.RunnerCounters;
 import com.argus.modelengine.domain.feed.Deduplicator;
 import com.argus.modelengine.domain.feed.SequenceGapDetector;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.model.DeployedModel;
-import com.argus.modelengine.domain.model.Model;
-import com.argus.modelengine.domain.model.ModelConfiguration;
+import com.argus.modelengine.domain.model.DeploymentId;
+import com.argus.modelengine.domain.model.Indicator;
+import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelInputs;
+import com.argus.modelengine.domain.model.configuration.IndicatorConfiguration;
 import com.argus.modelengine.domain.window.WindowDefinition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -118,9 +122,16 @@ class BackpressureTest {
   }
 
   private Evaluator evaluator(MarketDataService reader) {
-    DeployedModel deployed = DeployedModel.deploy(model, Map.of("trades", SAN), instruments);
+    DeployedModel deployed =
+        DeployedModel.deploy(
+            new DeploymentId(1), model, Map.of("trades", SAN), Map.of(), instruments);
     return new Evaluator(
-        reader.newPoller(), reader.ringOverflowMechanism(), counters, 1, List.of(deployed));
+        reader.newPoller(),
+        reader.ringOverflowMechanism(),
+        1,
+        List.of(deployed),
+        new PublisherService(List.of(), List.of(), 1, new PublisherCounters()),
+        new RunnerCounters());
   }
 
   private void publishTrades(MarketDataService reader, int count) {
@@ -131,20 +142,35 @@ class BackpressureTest {
   }
 
   /** Writes down the id of every trade it is run with. */
-  private static final class TradeIdModel implements Model {
+  private static final class TradeIdModel extends Indicator {
 
     final List<Long> tradeIds = new ArrayList<>();
-    private final ModelConfiguration configuration =
-        ModelConfiguration.builder().input("trades", TRADE, WindowDefinition.sliding(1)).build();
+    private final IndicatorConfiguration configuration =
+        IndicatorConfiguration.builder()
+            .input("trades", TRADE, WindowDefinition.sliding(1))
+            .output("trade_id", "Id of the last trade")
+            .build();
 
     @Override
-    public ModelConfiguration modelConfiguration() {
+    public IndicatorConfiguration modelConfiguration() {
       return configuration;
     }
 
     @Override
-    public void evaluate(ModelInputs inputs) {
+    public String name() {
+      return "trade-id";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
+    protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
       tradeIds.add(inputs.trades("trades").events()[0].tradeId());
+      // It only records what it saw: nothing to publish
+      return null;
     }
   }
 }

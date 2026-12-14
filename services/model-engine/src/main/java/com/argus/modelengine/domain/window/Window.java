@@ -14,6 +14,9 @@ import com.argus.modelengine.domain.marketdata.MarketEventType;
  * evaluation, on the evaluator thread: the next event changes it. So are the events in the array.
  * The array must not be modified.
  *
+ * <p>Deployments that declare the same window, on the same instrument, share it and its view. So a
+ * view has no name: each deployment names it as its model's input.
+ *
  * @param <E> the read-only view of the events it holds: {@code Trade} or {@code BestBidAsk}
  */
 public final class Window<E extends MarketEvent> {
@@ -21,7 +24,6 @@ public final class Window<E extends MarketEvent> {
   /** {@link #now} before the first event: no event has that timestamp. */
   public static final long NO_TIMESTAMP = Long.MIN_VALUE;
 
-  private final String name;
   private final MarketEventType eventType;
   private final WindowDefinition.Type windowType;
   private E[] events;
@@ -30,25 +32,14 @@ public final class Window<E extends MarketEvent> {
   /**
    * Creates the view of a window. Startup only.
    *
-   * @param name the name of the model's input this window serves
    * @param eventType the kind of event it holds
    * @param windowType whether it slides or tumbles
    * @param events what it holds before it first fires: an empty array
    */
-  Window(String name, MarketEventType eventType, WindowDefinition.Type windowType, E[] events) {
-    this.name = name;
+  Window(MarketEventType eventType, WindowDefinition.Type windowType, E[] events) {
     this.eventType = eventType;
     this.windowType = windowType;
     this.events = events;
-  }
-
-  /**
-   * The name of the model's input this window serves.
-   *
-   * @return the input's name, as the model declared it
-   */
-  public String name() {
-    return name;
   }
 
   /**

@@ -5,19 +5,19 @@ import com.argus.modelengine.domain.marketdata.BestBidAsk;
 import com.argus.modelengine.domain.marketdata.Trade;
 
 /** Events with the values a test needs. Records, so their getters implement the interfaces. */
-final class TestMarketData {
+public final class TestMarketData {
 
   private TestMarketData() {}
 
-  static SampleTrade trade(int instrumentId, long sequence, long tradeId) {
+  public static SampleTrade trade(int instrumentId, long sequence, long tradeId) {
     return new SampleTrade(instrumentId, sequence, 11, 12, tradeId, 100, 200, AggressorSide.BUY);
   }
 
-  static SampleBestBidAsk bestBidAsk(int instrumentId, long sequence) {
+  public static SampleBestBidAsk bestBidAsk(int instrumentId, long sequence) {
     return new SampleBestBidAsk(instrumentId, sequence, 21, 22, 77, 100, 1, 101, 2);
   }
 
-  record SampleTrade(
+  public record SampleTrade(
       int instrumentId,
       long sequence,
       long exchangeTimestamp,
@@ -28,7 +28,7 @@ final class TestMarketData {
       AggressorSide aggressorSide)
       implements Trade {}
 
-  record SampleBestBidAsk(
+  public record SampleBestBidAsk(
       int instrumentId,
       long sequence,
       long exchangeTimestamp,
