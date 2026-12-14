@@ -7,6 +7,7 @@ import com.argus.modelengine.domain.model.DeploymentDefinition;
 import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Model;
 import com.argus.modelengine.domain.model.ModelCatalog;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -81,14 +82,42 @@ public final class Deployer {
     DeploymentId id = new DeploymentId(definition.id());
     Model model;
     Map<String, Instrument> bindings = new HashMap<>();
+    Map<String, BigDecimal> values = new HashMap<>();
     try {
       model = catalog.create(definition.model(), definition.version());
       definition.instruments().forEach((input, key) -> bindings.put(input, Instrument.parse(key)));
+      definition.parameters().forEach((name, text) -> values.put(name, number(name, text)));
     } catch (IllegalArgumentException invalid) {
       throw new IllegalArgumentException(id + ": " + invalid.getMessage(), invalid);
     }
-    // Its messages already say which deployment is wrong
-    return DeployedModel.deploy(id, model, bindings, definition.parameters(), instruments);
+    try {
+      // What it says is not valid already names the deployment
+      return DeployedModel.deploy(id, model, bindings, values, instruments);
+    } catch (IllegalStateException alreadyDeployed) {
+      // The catalogue gave the same model object twice: a bug in its supplier
+      throw new IllegalArgumentException(id + ": " + alreadyDeployed.getMessage(), alreadyDeployed);
+    }
+  }
+
+  /**
+   * The value a deployment gives a parameter.
+   *
+   * @param name the parameter's name
+   * @param text the value, as configuration wrote it
+   * @return the number
+   * @throws IllegalArgumentException if it is blank or not a number, with the parameter in the
+   *     message
+   */
+  private static BigDecimal number(String name, String text) {
+    if (text.isBlank()) {
+      throw new IllegalArgumentException("parameter '" + name + "' has no value");
+    }
+    try {
+      return new BigDecimal(text.strip());
+    } catch (NumberFormatException notANumber) {
+      throw new IllegalArgumentException(
+          "parameter '" + name + "' is not a number: '" + text + "'", notANumber);
+    }
   }
 
   /**

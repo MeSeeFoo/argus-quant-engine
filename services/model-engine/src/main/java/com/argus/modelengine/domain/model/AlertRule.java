@@ -41,7 +41,9 @@ public abstract non-sealed class AlertRule implements Model {
    *
    * @param inputs the windows of all its inputs, which one fired and the event that made it fire;
    *     valid only during this call
-   * @return the raised alert when the condition holds now, or {@code null}
+   * @return the raised alert when the condition holds now, or {@code null}: also when the rule
+   *     returned its alert without raising it, so an alert never counts as raised without having
+   *     something to publish
    * @throws IllegalStateException if the rule is not deployed, or returned another alert than its
    *     own
    */
@@ -53,7 +55,7 @@ public abstract non-sealed class AlertRule implements Model {
     if (returned != null && returned != own) {
       throw new IllegalStateException("an alert rule returns its own alert(), or null");
     }
-    return returned;
+    return returned != null && returned.raised() ? returned : null;
   }
 
   /**
@@ -63,7 +65,7 @@ public abstract non-sealed class AlertRule implements Model {
    *
    * @param inputs the windows of all its inputs, and which one fired; valid only during this call
    * @return {@link #alert()}, {@linkplain Alert#raise raised}, when the condition holds now; {@code
-   *     null} when it does not
+   *     null}, or the alert without raising it, when it does not
    */
   protected abstract @Nullable Alert evaluate(ModelInputs inputs);
 

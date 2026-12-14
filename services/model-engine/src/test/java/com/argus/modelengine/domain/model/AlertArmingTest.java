@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * How each {@link AlertMode} turns a rule's condition into alerts. The rule follows a script: on
- * each evaluation, whether its condition holds ({@code H}) or not ({@code .}), and for hysteresis
- * whether it is cleared ({@code C}).
+ * each evaluation, whether its condition holds ({@code H}) or not ({@code .}, or {@code r} when it
+ * returns its alert without raising it), and for hysteresis whether it is cleared ({@code C}).
  */
 class AlertArmingTest {
 
@@ -39,6 +39,20 @@ class AlertArmingTest {
   @Test
   void hysteresisIsEdgeWhenTheRuleKeepsTheDefaultClearing() {
     assertThat(raised(AlertMode.HYSTERESIS, "HH.H", null)).isEqualTo("R..R");
+  }
+
+  @Test
+  void anAlertReturnedWithoutRaisingItMeansTheConditionDoesNotHold() {
+    for (AlertMode mode : AlertMode.values()) {
+      assertThat(raised(mode, "rr.Hr", null))
+          .as("%s: only the raised one is an alert, and nothing before it disarms", mode)
+          .isEqualTo("...R.");
+    }
+  }
+
+  @Test
+  void anAlertReturnedWithoutRaisingItArmsAnEdgeAgain() {
+    assertThat(raised(AlertMode.EDGE, "HHrH", null)).isEqualTo("R..R");
   }
 
   @Test
@@ -125,7 +139,11 @@ class AlertArmingTest {
 
     @Override
     protected @Nullable Alert evaluate(ModelInputs inputs) {
-      return holds.charAt(step) == 'H' ? alert().raise(Alert.Severity.WARNING, "scripted") : null;
+      return switch (holds.charAt(step)) {
+        case 'H' -> alert().raise(Alert.Severity.WARNING, "scripted");
+        case 'r' -> alert();
+        default -> null;
+      };
     }
 
     @Override

@@ -15,7 +15,7 @@ Once deployments are written in configuration, that case is the normal one: the 
 
 - **Deployments that declare the same window on the same instrument and kind of event share it.** The same window means an equal `WindowDefinition`: the same type, size and slide.
 - The evaluator finds them at startup: for each input of each deployment it reuses the window if there is one, and creates it otherwise.
-- When a shared window fires, its deployments run one after the other, in the order in which they are configured, on the evaluator thread.
+- **What a deployment produces never depends on the others.** Each event is appended to every window of its instrument and kind first, and only then do the models run: a model with two windows on the same trades sees the new one in both. The deployments whose windows fired run one after the other, on the evaluator thread, in the order in which they are configured, and each one runs once per window that fired, in the order its model declared them. Without this rule, the order would be that of the windows, which depends on which deployment declared them first, and an output could not be recomputed from the ticks and its deployment alone ([0032](0032-a-deployment-never-changes.md)).
 - **Only identical windows are shared.** A window of 100 events and one of 20 on the same trades keep their own copies, as 0029 says.
 
 ## Consequences

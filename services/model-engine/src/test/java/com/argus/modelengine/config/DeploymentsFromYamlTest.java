@@ -2,12 +2,14 @@ package com.argus.modelengine.config;
 
 import static com.argus.modelengine.domain.marketdata.MarketEventType.TRADE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.argus.agent.AgentLifecycle;
 import com.argus.modelengine.application.Deployer;
 import com.argus.modelengine.domain.instrument.Instrument;
 import com.argus.modelengine.domain.instrument.Instruments;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentDefinition;
 import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.Indicator;
 import com.argus.modelengine.domain.model.IndicatorOutput;
@@ -21,6 +23,7 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -181,6 +184,62 @@ class DeploymentsFromYamlTest {
                           deployment 7: parameter 'min_quantity' is -1, outside 0..90000000000
                           a deployment id must be at least 1, was 0
                           deployment 9: unknown model ''; known: [last-price]"""));
+  }
+
+  @Test
+  void aParameterLeftBlankOrNotANumberFailsTheStartupInsteadOfTakingItsDefault() {
+    runner
+        .withInitializer(
+            yaml(
+                """
+                    deployments:
+                      - id: 1
+                        model: last-price
+                        version: 1.0.0
+                        instruments:
+                          last_trades: BINANCE:BTCUSDT
+                        parameters:
+                          min_quantity:
+                      - id: 2
+                        model: last-price
+                        version: 1.0.0
+                        instruments:
+                          last_trades: BINANCE:BTCUSDT
+                        parameters:
+                          min_quantity: a lot
+                """))
+        .run(
+            context ->
+                assertThat(context)
+                    .getFailure()
+                    .rootCause()
+                    .hasMessage(
+                        """
+                        invalid deployments: 2
+                          deployment 1: parameter 'min_quantity' has no value
+                          deployment 2: parameter 'min_quantity' is not a number: 'a lot'"""));
+  }
+
+  @Test
+  void aModelObjectGivenTwiceFailsTheStartupNamingTheDeployment() {
+    LastPrice shared = new LastPrice();
+    Deployer sharing =
+        new Deployer(
+            new ModelCatalog(List.<Supplier<Model>>of(() -> shared)),
+            new Instruments(List.of(Instrument.parse("BINANCE:BTCUSDT"))));
+    Map<String, String> bindings = Map.of("last_trades", "BINANCE:BTCUSDT");
+
+    assertThatThrownBy(
+            () ->
+                sharing.deploy(
+                    List.of(
+                        new DeploymentDefinition(1, "last-price", "1.0.0", bindings, Map.of()),
+                        new DeploymentDefinition(2, "last-price", "1.0.0", bindings, Map.of()),
+                        new DeploymentDefinition(3, "unknown", "1.0.0", bindings, Map.of()))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("invalid deployments: 2")
+        .hasMessageContaining("deployment 2: an indicator object serves one deployment")
+        .hasMessageContaining("deployment 3: unknown model");
   }
 
   @Test

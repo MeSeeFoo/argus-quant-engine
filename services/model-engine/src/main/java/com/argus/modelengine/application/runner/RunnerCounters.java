@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * on the evaluator thread; read from any thread. Publishing the outputs is counted where they are
  * published, not here.
  *
- * <p>The {@code count} methods allocate nothing and return the new total, which a rate-limited log
- * can report.
+ * <p>The {@code count} methods allocate nothing. Each runner keeps its own deployment's count, for
+ * its log.
  */
 public final class RunnerCounters {
 
@@ -23,12 +23,8 @@ public final class RunnerCounters {
     return failedEvaluations.get();
   }
 
-  /**
-   * Counts an evaluation that threw. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countFailedEvaluation() {
-    return failedEvaluations.incrementAndGet();
+  /** Counts an evaluation that threw. Evaluator thread. */
+  void countFailedEvaluation() {
+    failedEvaluations.incrementAndGet();
   }
 }

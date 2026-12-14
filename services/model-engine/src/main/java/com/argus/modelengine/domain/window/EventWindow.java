@@ -142,7 +142,8 @@ public abstract sealed class EventWindow<E extends MarketEvent>
    * full, a tumbling window when a slice closes. Evaluator thread. Allocation-free.
    *
    * @param event the event, copied, so valid only during this call
-   * @return the view, to hand to the window's model, if it fires; {@code null} otherwise
+   * @return the view, to hand to the models that declared the window, if it fires; {@code null}
+   *     otherwise
    */
   public final @Nullable Window<E> append(E event) {
     view.advance(event.exchangeTimestamp());
@@ -150,8 +151,8 @@ public abstract sealed class EventWindow<E extends MarketEvent>
   }
 
   /**
-   * The view that the window's model receives. Startup only: for a model that reads this window
-   * when another of its windows fires.
+   * The view that the models that declared the window receive. Startup only: they also read this
+   * window when another of theirs fires.
    *
    * @return the view, always the same object
    */

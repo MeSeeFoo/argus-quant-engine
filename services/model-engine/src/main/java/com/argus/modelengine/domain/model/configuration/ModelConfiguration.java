@@ -14,7 +14,7 @@ import java.util.Set;
  * outputs, its parameters, and what the engine does with an output it fails to publish. Each kind
  * of model has its own: an {@link IndicatorConfiguration} declares one or more values, an {@link
  * AlertRuleConfiguration} exactly one alert and how it is raised. For example, an indicator on the
- * top of book of one instrument in slices of a number of updates each deployment chooses:
+ * top of book of one instrument in slices of 100 updates, with a parameter each deployment may set:
  *
  * <pre>{@code
  * IndicatorConfiguration.builder()

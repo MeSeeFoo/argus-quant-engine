@@ -2,7 +2,6 @@ package com.argus.modelengine.config;
 
 import com.argus.modelengine.application.BackpressureStrategy;
 import com.argus.modelengine.domain.model.DeploymentDefinition;
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -47,14 +46,15 @@ public record ModelEngineProperties(
    * @param model the name of the model it runs
    * @param version the exact version of that model
    * @param instruments the instrument of each input, as {@code VENUE:SYMBOL}, by input name
-   * @param parameters the values it sets, by parameter name; one left out takes its default
+   * @param parameters the values it sets, by parameter name; one left out takes its default. As
+   *     text: bound as numbers, one left blank would disappear and take its default in silence
    */
   public record Deployment(
       long id,
       @DefaultValue("") String model,
       @DefaultValue("") String version,
       @DefaultValue Map<String, String> instruments,
-      @DefaultValue Map<String, BigDecimal> parameters) {
+      @DefaultValue Map<String, String> parameters) {
 
     /**
      * The deployment, as the application reads it.

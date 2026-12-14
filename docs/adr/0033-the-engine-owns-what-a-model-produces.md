@@ -34,12 +34,13 @@ A model object holds its deployment's output and whatever state it needs, such a
   | `EDGE` | When the condition starts to hold | After an evaluation where it does not |
   | `HYSTERESIS` | When the condition starts to hold | After the rule says it is cleared, a separate and stricter condition |
 
+- A rule that returns its alert without raising it says the same as one that returns `null`: its condition does not hold.
 - The engine keeps that state per deployment, so every rule behaves the same way and a replay raises the same alerts.
 
 ### Parameters
 
 - A model declares each parameter with its range and its default, as one of two types: **integer**, or **decimal**, an exact `Decimal64` mantissa like the outputs ([0030](0030-model-outputs-are-exact-decimal64-mantissas.md)). A value with more than 8 decimals is refused, never rounded.
-- The engine checks a deployment's values at startup. An unknown name, a value of the wrong type or one outside its range stops it from starting.
+- The engine checks a deployment's values at startup. An unknown name, a value left blank, one of the wrong type or one outside its range stops it from starting; only a parameter left out takes its default.
 - The model reads them **once**, in `configure`, before its first evaluation, and keeps them in fields of its own. They never change afterwards ([0032](0032-a-deployment-never-changes.md)).
 
 ## Consequences

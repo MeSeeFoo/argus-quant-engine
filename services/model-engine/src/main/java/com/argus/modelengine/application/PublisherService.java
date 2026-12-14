@@ -6,6 +6,7 @@ import com.argus.modelengine.application.port.out.IndicatorPublisher;
 import com.argus.modelengine.application.port.out.ModelOutputPublisher;
 import com.argus.modelengine.domain.model.Alert;
 import com.argus.modelengine.domain.model.DeployedModel;
+import com.argus.modelengine.domain.model.DeploymentId;
 import com.argus.modelengine.domain.model.IndicatorOutput;
 import com.argus.modelengine.domain.model.ModelOutput;
 import com.argus.modelengine.domain.model.OutputCopies;
@@ -50,9 +51,6 @@ public final class PublisherService {
   // Every deployment, found by its output: one object per deployment, compared by identity, so
   // finding it allocates nothing
   private final IdentityHashMap<ModelOutput, Deployment> deployments = new IdentityHashMap<>();
-  private final RateLimitedLog dropLog = new RateLimitedLog(LOG, LOG_INTERVAL);
-  // Its own log, so a broken adapter never hides that outputs are lost
-  private final RateLimitedLog failureLog = new RateLimitedLog(LOG, LOG_INTERVAL);
 
   /**
    * Creates the service with its publishers. Startup only.
@@ -96,7 +94,9 @@ public final class PublisherService {
           case DROP -> List.of();
           case RETRY_WITH_NEXT_PUBLISHING -> buffersPerPublisher(output);
         };
-    Deployment deployment = new Deployment(OutputSource.of(deployed), policy, waiting);
+    Deployment deployment =
+        new Deployment(
+            OutputSource.of(deployed), policy, waiting, new DeploymentLog(deployed.id()));
     if (deployments.put(output, deployment) != null) {
       throw new IllegalArgumentException(deployed.id() + " is already registered");
     }
@@ -155,14 +155,13 @@ public final class PublisherService {
   private <O extends ModelOutput> void publishToAll(
       O output, List<? extends ModelOutputPublisher<O>> publishers, Deployment deployment) {
     // By index: a for-each would allocate an iterator
-    OutputSource source = deployment.source();
     for (int i = 0; i < publishers.size(); i++) {
       ModelOutputPublisher<O> publisher = publishers.get(i);
       switch (deployment.policy()) {
         // What the publisher refuses is lost: its adapter has counted and logged it
-        case DROP -> publishedTo(publisher, source, output);
+        case DROP -> publishedTo(publisher, deployment, output);
         case RETRY_WITH_NEXT_PUBLISHING ->
-            publishInOrder(publisher, source, output, deployment.<O>waitingFor(i));
+            publishInOrder(publisher, deployment, output, deployment.<O>waitingFor(i));
       }
     }
   }
@@ -174,19 +173,21 @@ public final class PublisherService {
    * copy that keeps its trigger; when the buffer is full, the oldest is dropped and logged.
    *
    * @param publisher the publisher
-   * @param source the deployment and instruments the outputs come from
+   * @param deployment the deployment the outputs come from
    * @param output the new output
    * @param waiting copies of the outputs waiting for that publisher, oldest first
    * @param <O> the kind of output
    */
   private <O extends ModelOutput> void publishInOrder(
-      ModelOutputPublisher<O> publisher, OutputSource source, O output, CircularBuffer<O> waiting) {
-    publishWaiting(publisher, source, waiting);
-    boolean published = waiting.isEmpty() && publishedTo(publisher, source, output);
+      ModelOutputPublisher<O> publisher,
+      Deployment deployment,
+      O output,
+      CircularBuffer<O> waiting) {
+    publishWaiting(publisher, deployment, waiting);
+    boolean published = waiting.isEmpty() && publishedTo(publisher, deployment, output);
     if (!published && waiting.add(output)) {
-      dropLog.warn(
-          "Dropped the oldest output waiting for a publisher, to make room",
-          counters.countDroppedOutput());
+      counters.countDroppedOutput();
+      deployment.log().droppedOutput();
     }
   }
 
@@ -195,15 +196,15 @@ public final class PublisherService {
    * and the rest go on waiting.
    *
    * @param publisher the publisher
-   * @param source the deployment and instruments the outputs come from
+   * @param deployment the deployment the outputs come from
    * @param waiting copies of the outputs waiting for it, oldest first
    * @param <O> the kind of output
    */
   private <O extends ModelOutput> void publishWaiting(
-      ModelOutputPublisher<O> publisher, OutputSource source, CircularBuffer<O> waiting) {
+      ModelOutputPublisher<O> publisher, Deployment deployment, CircularBuffer<O> waiting) {
     boolean accepted = true;
     while (accepted && !waiting.isEmpty()) {
-      accepted = publishedTo(publisher, source, waiting.oldest());
+      accepted = publishedTo(publisher, deployment, waiting.oldest());
       if (accepted) {
         waiting.removeOldest();
       }
@@ -215,21 +216,19 @@ public final class PublisherService {
    * could not publish.
    *
    * @param publisher the publisher
-   * @param source the deployment and instruments the output comes from
+   * @param deployment the deployment the output comes from
    * @param output the output
    * @param <O> the kind of output
    * @return {@code true} if it was published
    */
   private <O extends ModelOutput> boolean publishedTo(
-      ModelOutputPublisher<O> publisher, OutputSource source, O output) {
+      ModelOutputPublisher<O> publisher, Deployment deployment, O output) {
     try {
-      return publisher.publish(source, output);
+      return publisher.publish(deployment.source(), output);
     } catch (RuntimeException failure) {
       // An adapter's bug: it should report a failure by returning false
-      failureLog.error(
-          "A publisher threw instead of returning false",
-          counters.countPublisherFailure(),
-          failure);
+      counters.countPublisherFailure();
+      deployment.log().publisherFailure(failure);
       return false;
     }
   }
@@ -241,9 +240,13 @@ public final class PublisherService {
    * @param source the deployment and its instruments, handed to the publishers with every output
    * @param policy what to do with an output a publisher refuses
    * @param waiting one buffer of copies per publisher, in the same order; empty under {@code DROP}
+   * @param log what goes wrong with its outputs
    */
   private record Deployment(
-      OutputSource source, OutputPublishFailPolicy policy, List<CircularBuffer<?>> waiting) {
+      OutputSource source,
+      OutputPublishFailPolicy policy,
+      List<CircularBuffer<?>> waiting,
+      DeploymentLog log) {
 
     /**
      * The outputs waiting for one publisher. Allocation-free.
@@ -255,6 +258,50 @@ public final class PublisherService {
     @SuppressWarnings("unchecked") // register created the buffers of the deployment's own kind
     <O extends ModelOutput> CircularBuffer<O> waitingFor(int publisher) {
       return (CircularBuffer<O>) waiting.get(publisher);
+    }
+  }
+
+  /**
+   * What goes wrong with the outputs of one deployment, in the log, with the deployment's own
+   * counts. One per deployment, so one never hides another's problems. Evaluator thread.
+   */
+  private static final class DeploymentLog {
+
+    private final RateLimitedLog dropLog = new RateLimitedLog(LOG, LOG_INTERVAL);
+    // Its own log, so a broken adapter never hides that outputs are lost
+    private final RateLimitedLog failureLog = new RateLimitedLog(LOG, LOG_INTERVAL);
+    // Built once: building them for each call would allocate, even when nothing is logged
+    private final String dropMessage;
+    private final String failureMessage;
+    private long dropped = 0;
+    private long failures = 0;
+
+    /**
+     * Creates the log of a deployment. Startup only.
+     *
+     * @param id the deployment, named in every line
+     */
+    DeploymentLog(DeploymentId id) {
+      this.dropMessage =
+          "Dropped the oldest output of " + id + " waiting for a publisher, to make room";
+      this.failureMessage =
+          "A publisher threw on an output of " + id + " instead of returning false";
+    }
+
+    /** Logs that an output was dropped to make room, at most once per interval. */
+    void droppedOutput() {
+      dropped++;
+      dropLog.warn(dropMessage, dropped);
+    }
+
+    /**
+     * Logs that a publisher threw, at most once per interval.
+     *
+     * @param failure what it threw
+     */
+    void publisherFailure(RuntimeException failure) {
+      failures++;
+      failureLog.error(failureMessage, failures, failure);
     }
   }
 }

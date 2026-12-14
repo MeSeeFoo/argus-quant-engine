@@ -75,14 +75,14 @@ A drop breaks the windows it falls into: a tumbling window of 100 then spans eve
 
 An agent that drains the ring through the Disruptor's `EventPoller`, so Spring starts it like any other agent. The windows and the models are used only on this thread, so they need no locks.
 
-For each event it polls, the evaluator appends it to every window of the event's instrument and kind. [`EventWindow.append`](src/main/java/com/argus/modelengine/domain/window/EventWindow.java) returns the window's view when it fires, and `null` otherwise. When it fires, the evaluator takes the runners of the models that declared that window and, for each one, updates its inputs with the view (`ModelRunner.update`: the inputs find which of them it is), runs the model, and hands what it produced to the [`PublisherService`](src/main/java/com/argus/modelengine/application/PublisherService.java), which owns the publishers.
+For each event it polls, the evaluator first appends it to every window of the event's instrument and kind. [`EventWindow.append`](src/main/java/com/argus/modelengine/domain/window/EventWindow.java) returns the window's view when it fires, and `null` otherwise. Only once every window has the event does the evaluator run the models whose windows fired, in deployment order, and each one's windows in the order it declared them: so what a model sees and produces never depends on the other deployments. For each one, it updates its inputs with the view (`ModelRunner.update`: the inputs find which of them it is), runs the model, and hands what it produced to the [`PublisherService`](src/main/java/com/argus/modelengine/application/PublisherService.java), which owns the publishers.
 
-At startup the [`Evaluator`](src/main/java/com/argus/modelengine/application/Evaluator.java) takes the deployed models: each a `DeployedModel`, the model and its inputs joined with the instruments the deployment chose. The windows live in one table, indexed by `MarketEventType.index()` and then by instrument id, so routing an event is two array lookups, and a new kind of event needs no new table. Each cell holds its windows, each with the list of runners of the models that declared it. For each input of each deployment, the evaluator looks in its cell for a window with the same `WindowDefinition`, and creates one only if there is none: **deployments that declare the same window on the same instrument share it** ([ADR 0034](../../docs/adr/0034-deployments-share-identical-windows.md)), so an event is copied once per distinct window, not once per model. Each deployment still has a `MutableModelInputs` of its own, with the views of its windows under its model's input names: a `Window` has no name, since two models may call the same one differently. A deployment cannot declare the same window twice, on the same instrument and kind: the model could not tell which of the two fired.
+At startup the [`Evaluator`](src/main/java/com/argus/modelengine/application/Evaluator.java) takes the deployed models: each a `DeployedModel`, the model and its inputs joined with the instruments the deployment chose. The windows live in one table, indexed by `MarketEventType.index()` and then by instrument id, so routing an event is two array lookups, and a new kind of event needs no new table. Each cell holds its windows, and its subscriptions: which model reads which window, in the order they run. For each input of each deployment, the evaluator looks in its cell for a window with the same `WindowDefinition`, and creates one only if there is none: **deployments that declare the same window on the same instrument share it** ([ADR 0034](../../docs/adr/0034-deployments-share-identical-windows.md)), so an event is copied once per distinct window, not once per model. Each deployment still has a `MutableModelInputs` of its own, with the views of its windows under its model's input names: a `Window` has no name, since two models may call the same one differently. A deployment cannot declare the same window twice, on the same instrument and kind: the model could not tell which of the two fired.
 
 In short:
 
-1. **At startup**, for every input of every deployment, the evaluator looks in the input's cell for a window with the same `WindowDefinition`: it reuses it if there is one, and otherwise creates the `EventWindow` and its `WindowSubscription` at the end of the cell. It then takes the view of each of the model's windows, creates the deployment's `MutableModelInputs` with the model's input names and its `ModelRunner`, and adds the runner to the list of every window the model uses.
-2. **When an event arrives**, the evaluator goes from the ring to the cell of the event's kind and instrument, and appends the event to each of its windows. For each window that fires, it goes through its runners in deployment order: `update(window)` lets the `MutableModelInputs` find, by identity, which input fired, and `evaluate()` runs the model, which reads its inputs, and returns its `ModelOutput`. A model that throws is counted in `RunnerCounters` and produces nothing, so `evaluate()` never throws. If the output has something to publish, the evaluator hands it to the `PublisherService` before running the next model, since each output is reused at its next evaluation.
+1. **At startup**, for every input of every deployment, the evaluator looks in the input's cell for a window with the same `WindowDefinition`: it reuses it if there is one, and otherwise adds a new `EventWindow`. It then takes the view of each of the model's windows, creates the deployment's `MutableModelInputs` with the model's input names and its `ModelRunner`, and adds a `Subscription` of the runner to each window the model uses, in the order the model declared them.
+2. **When an event arrives**, the evaluator goes from the ring to the cell of the event's kind and instrument, and appends the event to each of its windows, which keep whether they fired. It then goes through the cell's subscriptions, and for each one whose window fired: `update(window, event)` lets the `MutableModelInputs` find, by identity, which input fired, and `evaluate()` runs the model, which reads its inputs, and returns its `ModelOutput`. A model that throws is counted in `RunnerCounters` and produces nothing, so `evaluate()` never throws. If the output has something to publish, the evaluator hands it to the `PublisherService` before running the next model, since each output is reused at its next evaluation.
 
 At startup, once, on Spring's thread:
 
@@ -107,9 +107,9 @@ sequenceDiagram
             Evaluator->>Table: find(cell, WindowDefinition)
             alt the cell has no window with that definition
                 Evaluator->>EventWindow: EventWindow.of(eventType, definition)
-                Evaluator->>Table: add WindowSubscription(window, empty runners) at the end of the cell
+                Evaluator->>Table: add the window to the cell
             else another deployment declared it
-                Table-->>Evaluator: its WindowSubscription, shared
+                Table-->>Evaluator: its window, shared
             end
             Evaluator->>EventWindow: view()
             EventWindow-->>Evaluator: its Window, always the same object
@@ -117,8 +117,8 @@ sequenceDiagram
         Evaluator->>Inputs: new MutableModelInputs(input names, views)
         Evaluator->>Runner: ModelRunner.of(deployed, inputs, runnerCounters)
         Note over Runner: an IndicatorRunner or an AlertRuleRunner,<br/>by the kind of model
-        loop every WindowSubscription the model uses
-            Evaluator->>Table: runners.add(runner)
+        loop every window the model uses, in declaration order
+            Evaluator->>Table: add Subscription(window, runner) to its cell
         end
     end
     loop every DeployedModel
@@ -145,52 +145,48 @@ sequenceDiagram
 
     Ring->>Evaluator: onEventHandler(slot)
     Evaluator->>Table: cell of the event's kind and instrument id
-    loop every WindowSubscription of the cell
+    loop every window of the cell
         Evaluator->>EventWindow: append(event)
-        Note over EventWindow: copies the event into its own objects<br/>and refills its Window
-        alt the window fires
-            EventWindow-->>Evaluator: its Window
-            loop every runner of the window, by index
-                Evaluator->>Runner: update(window, event)
-                Runner->>Inputs: fired(window, sequence, exchangeTimestamp)
-                Note over Inputs: finds the input whose view<br/>is that window, by identity,<br/>and records the event as the trigger
-                Evaluator->>Runner: evaluate(), which never throws
-                Note over Runner: try { evaluateModel() }
-                Note over Runner: the output is reset and stamped<br/>with the trigger before the model runs
-                Runner->>Model: evaluate(inputs), through AlertArming for an alert rule
-                Model->>Inputs: trades("…"), bestBidAsks("…"), fired()
-                alt the model throws
-                    Runner->>Counters: countFailedEvaluation()
-                    Note over Runner: logged at most once per interval
-                    Runner-->>Evaluator: null
-                else it returns
-                    Model-->>Runner: IndicatorOutput or Alert, or null
-                    Runner-->>Evaluator: the ModelOutput, or null
-                end
-                opt the output is not null and hasValue()
-                    Evaluator->>Publishing: publish(output)
-                    Note over Publishing: finds the deployment, its source, its policy<br/>and its CircularBuffers, by the output's identity
-                    loop every publisher of its kind
-                        alt DROP
-                            Publishing->>Publisher: publish(source, output)
-                            Note over Publishing: if refused, it is lost:<br/>the adapter counted it
-                        else RETRY_WITH_NEXT_PUBLISHING
-                            loop while outputs wait, oldest first
-                                Publishing->>Publisher: publish(source, oldest)
-                                Note over Publishing: removed if published;<br/>if refused, it and the rest wait
-                            end
-                            opt nothing waits any more
-                                Publishing->>Publisher: publish(source, output)
-                            end
-                            opt not published, or not tried since older ones wait
-                                Note over Publishing: a copy waits behind the others;<br/>if full, the oldest is dropped and logged
-                            end
-                        end
+        Note over EventWindow: copies the event into its own objects<br/>and, if it fires, refills its Window
+        EventWindow-->>Evaluator: its Window if it fires, or null
+    end
+    loop every Subscription of the cell whose window fired, in deployment order
+        Evaluator->>Runner: update(window, event)
+        Runner->>Inputs: fired(window, sequence, exchangeTimestamp)
+        Note over Inputs: finds the input whose view<br/>is that window, by identity,<br/>and records the event as the trigger
+        Evaluator->>Runner: evaluate(), which never throws
+        Note over Runner: try { evaluateModel() }
+        Note over Runner: the output is reset and stamped<br/>with the trigger before the model runs
+        Runner->>Model: evaluate(inputs), through AlertArming for an alert rule
+        Model->>Inputs: trades("…"), bestBidAsks("…"), fired()
+        alt the model throws
+            Runner->>Counters: countFailedEvaluation()
+            Note over Runner: logged at most once per interval
+            Runner-->>Evaluator: null
+        else it returns
+            Model-->>Runner: IndicatorOutput or Alert, or null
+            Runner-->>Evaluator: the ModelOutput, or null
+        end
+        opt the output is not null and hasValue()
+            Evaluator->>Publishing: publish(output)
+            Note over Publishing: finds the deployment, its source, its policy<br/>and its CircularBuffers, by the output's identity
+            loop every publisher of its kind
+                alt DROP
+                    Publishing->>Publisher: publish(source, output)
+                    Note over Publishing: if refused, it is lost:<br/>the adapter counted it
+                else RETRY_WITH_NEXT_PUBLISHING
+                    loop while outputs wait, oldest first
+                        Publishing->>Publisher: publish(source, oldest)
+                        Note over Publishing: removed if published;<br/>if refused, it and the rest wait
+                    end
+                    opt nothing waits any more
+                        Publishing->>Publisher: publish(source, output)
+                    end
+                    opt not published, or not tried since older ones wait
+                        Note over Publishing: a copy waits behind the others;<br/>if full, the oldest is dropped and logged
                     end
                 end
             end
-        else it does not fire
-            EventWindow-->>Evaluator: null
         end
     end
 ```
@@ -200,7 +196,7 @@ Nothing a model throws leaves its runner: `ModelRunner.evaluate` catches it, cou
 **Publishing.** The [`PublisherService`](src/main/java/com/argus/modelengine/application/PublisherService.java) owns the publishers, the adapters behind the `IndicatorPublisher` and `AlertPublisher` ports (#113, #114). A publisher never blocks and never throws: it returns `false` when it could not publish, whatever the reason, and counts and logs why itself, since only it knows. The service then follows the model's `OutputPublishFailPolicy` ([ADR 0035](../../docs/adr/0035-each-model-chooses-what-happens-to-an-output-that-cannot-be-published.md)), which an alert rule chooses like any other model, so an alert can be lost too:
 
 - **The policy is the model's.** At startup the evaluator registers every deployment, and the service keeps its model's policy; `publish` follows it for each publisher.
-- **`DROP`** keeps nothing: the output is published once to each publisher, and what one refuses is lost. Its adapter has counted it. Nothing is allocated for these deployments.
+- **`DROP`** keeps nothing: the output is published once to each publisher, and what one refuses is lost. Its adapter has counted it. These deployments have no buffer.
 - **`RETRY_WITH_NEXT_PUBLISHING`** keeps, per deployment and publisher, a [`CircularBuffer`](src/main/java/com/argus/modelengine/utils/CircularBuffer.java) of up to `argus.model-engine.output-retry-buffer-size` (64) copies. On each new output, the publisher is first given what waits for it, oldest first, until it refuses one; only if nothing is left waiting is the new one tried. A new output never overtakes an older one: while one waits, the new one waits behind it without being tried, so a publisher always receives them oldest to newest. When the buffer is full, the oldest is dropped, and the service logs it. What waits is only tried again when the model produces another output; [#165](https://github.com/MeSeeFoo/argus-quant-engine/issues/165) will retry sooner.
 - **Each publisher fails on its own.** Every publisher has its own queue, so an output one publisher published is never published to it again because another refused it.
 - **Copies, not references.** An output is one reused object per deployment, overwritten at its next evaluation, so what waits is a copy. `CircularBuffer` is one array of slots allocated at startup and two indices, the oldest and how many there are: adding copies into the slot after the newest, or over the oldest when full, so slots are reused in place. Queues from libraries keep references and drop the evicted one, so they could not reuse it without allocating. The buffer is generic and lives in `utils`; [`OutputCopies`](src/main/java/com/argus/modelengine/domain/model/OutputCopies.java), in `domain.model`, builds it with the output's own copy function, since only the engine copies outputs: `emptyCopy` and `copyFrom` are package-private there.
@@ -270,20 +266,20 @@ invalid deployments: 2
 
 Two inputs on the same instrument, such as a model's trades and top of book, are each bound to it.
 
-**Parameters.** A model also declares its parameters: numbers each deployment may set, within the range the model allows, such as an SMA's period or an alert's price limit ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md), [ADR 0025](../../docs/adr/0025-model-promotion-across-environments.md)).
+**Parameters.** A model also declares its parameters: numbers each deployment may set, within the range the model allows, such as an alert's price limit. A window's size cannot be one yet, such as an SMA's period: [#105](https://github.com/MeSeeFoo/argus-quant-engine/issues/105) has to settle it ([ADR 0014](../../docs/adr/0014-one-model-engine-for-alert-rules-and-indicators.md), [ADR 0025](../../docs/adr/0025-model-promotion-across-environments.md)).
 
 ```java
 AlertRuleConfiguration.builder()
     .input("trades", MarketEventType.TRADE, WindowDefinition.sliding(1))
-    .integerParameter("period", 1, 1_000, 20)                                   // min, max, default
+    .integerParameter("trades_above", 1, 1_000, 20)                             // min, max, default
     .decimalParameter("limit", BigDecimal.ZERO, new BigDecimal("1000000"), new BigDecimal("100"))
-    .alert("above_limit", "A trade above the limit", AlertMode.EDGE)
+    .alert("above_limit", "Several trades in a row above the limit", AlertMode.EDGE)
     .build();
 ```
 
 - **Two types.** `INTEGER` holds a whole number; `DECIMAL` an exact `Decimal64` mantissa, like the outputs: a value with more than 8 decimals is refused, never rounded.
-- **Checked when the model is deployed.** [`DeployedModel.deploy`](src/main/java/com/argus/modelengine/domain/model/DeployedModel.java) takes the deployment's values by name; one left out takes its default. An unknown name, a value of the wrong type or one outside its range fails at startup with a message such as `parameter 'period' is 5000, outside 1..1000`, so a model never sees a value it does not allow.
-- **Read once.** The engine then calls the model's `configure(ModelParameters)`, before any evaluation. A model with parameters overrides it and keeps what it needs in its own fields, so evaluating never looks a parameter up by name; the default does nothing. `DeployedModel` keeps the resolved [`ModelParameters`](src/main/java/com/argus/modelengine/domain/model/ModelParameters.java), which print as `period=20, limit=100` for the logs.
+- **Checked when the model is deployed.** [`DeployedModel.deploy`](src/main/java/com/argus/modelengine/domain/model/DeployedModel.java) takes the deployment's values by name; one left out takes its default. An unknown name, a value left blank, one of the wrong type or one outside its range fails at startup with a message such as `parameter 'trades_above' is 5000, outside 1..1000`, so a model never sees a value it does not allow.
+- **Read once.** The engine then calls the model's `configure(ModelParameters)`, before any evaluation. A model with parameters overrides it and keeps what it needs in its own fields, so evaluating never looks a parameter up by name; the default does nothing. `DeployedModel` keeps the resolved [`ModelParameters`](src/main/java/com/argus/modelengine/domain/model/ModelParameters.java), which print as `trades_above=20, limit=100` for the logs.
 - **Fixed for the life of the deployment.** Other values are another deployment ([ADR 0032](../../docs/adr/0032-a-deployment-never-changes.md)).
 
 **Windows.** A model declares them, per instrument and kind of event, by number of events.
@@ -336,7 +332,9 @@ Nothing is logged per event: a log call with parameters allocates and may write 
 | Instruments, ring size and backpressure strategy, the Aeron channel and stream, deployed models and windows | INFO | Spring's, at startup | Once |
 | A gateway session that connects, or leaves | INFO, WARN | The Aeron client's conductor | Each time: with an active and a passive gateway, this is how a failover shows |
 | Events the ring lost, dropped by the reader or skipped by the evaluator | WARN | Evaluator | At most once per interval, so the reader never logs them |
-| A model that throws, with its exception | ERROR | Evaluator | At most once per interval for each deployment, so one broken model never hides another |
+| A model that throws, with its exception | ERROR | Evaluator | At most once per interval for each deployment, so one broken model never hides another, and with that deployment's count |
+| An output dropped because too many were waiting to be retried | WARN | Evaluator | The same, for each deployment |
+| A publisher that throws instead of returning `false`, with its exception | ERROR | Evaluator | The same, for each deployment |
 | A gap in `sequence`; a message of an unknown instrument, with an invalid side, or of another schema or template | WARN | Reader | At most once per interval for each kind |
 
 Duplicate and old trades are only counted: they are expected while a passive gateway takes over.

@@ -36,7 +36,7 @@ Once the first implementation is merged and the decision has been applied as wri
 | [0002](0002-maven-multi-module-build-on-java-25.md) | Maven multi-module build on Java 25 | Accepted |
 | [0003](0003-dual-path-streaming.md) | Dual-path streaming: Aeron + SBE and Kafka + Protobuf | Accepted, amended by 0021 and 0027 |
 | [0004](0004-canonical-message-contracts.md) | Canonical message contracts | Accepted, amended by 0014 and 0030 |
-| [0005](0005-the-engine-never-blocks-on-kafka.md) | The engine never blocks on Kafka | Accepted, amended by 0027 |
+| [0005](0005-the-engine-never-blocks-on-kafka.md) | The engine never blocks on Kafka | Accepted, amended by 0027 and 0035 |
 | [0006](0006-archive-every-tick-and-compute-candles-on-request.md) | Archive every tick and compute candles on request | Accepted, amended by 0027 |
 | [0007](0007-questdb-for-time-series-storage.md) | QuestDB for time-series storage | Accepted |
 | [0008](0008-apicurio-as-schema-registry-in-every-environment.md) | Apicurio as schema registry in every environment | Accepted |

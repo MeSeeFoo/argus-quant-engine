@@ -99,7 +99,7 @@ class TestModelsEndToEndTest {
 
   @Test
   void publishesNothingWhenTheModelSetsNoValue() throws Exception {
-    Evaluator evaluator = deploy(midPrice(1, BTC, Map.of("max_spread", new BigDecimal("0.05"))));
+    Evaluator evaluator = deploy(midPrice(1, BTC, Map.of("max_spread", "0.05")));
 
     quote(BTC, START, "100.00", "100.06");
     quote(BTC, START + SECOND, "100.00", "100.05");
@@ -117,7 +117,7 @@ class TestModelsEndToEndTest {
         deploy(
             midPrice(1, BTC, Map.of()),
             midPrice(2, ETH, Map.of()),
-            midPrice(3, BTC, Map.of("max_spread", new BigDecimal("0.01"))));
+            midPrice(3, BTC, Map.of("max_spread", "0.01")));
 
     quote(BTC, START, "100.00", "100.02");
     quote(ETH, START, "10.00", "10.02");
@@ -131,7 +131,7 @@ class TestModelsEndToEndTest {
   }
 
   private static DeploymentDefinition midPrice(
-      long id, Instrument instrument, Map<String, BigDecimal> parameters) {
+      long id, Instrument instrument, Map<String, String> parameters) {
     return new DeploymentDefinition(
         id, "mid-price", "1.0.0", Map.of("quotes", instrument.toString()), parameters);
   }

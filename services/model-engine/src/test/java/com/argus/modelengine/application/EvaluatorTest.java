@@ -257,6 +257,59 @@ class EvaluatorTest {
   }
 
   @Test
+  void everyWindowHoldsTheEventBeforeAnyModelRuns() throws Exception {
+    TwoWindowsModel model = new TwoWindowsModel("last", "recent");
+    Evaluator evaluator = evaluator(deploy(model, Map.of("last", SAN, "recent", SAN)));
+
+    publishTrade(0);
+    publishTrade(0);
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(model.seen)
+        .as("input that fired: newest trade of 'last', newest trade of 'recent'")
+        .containsExactly("last: 1, 0", "last: 2, 2", "recent: 2, 2", "last: 3, 3", "recent: 3, 3");
+  }
+
+  @Test
+  void aDeploymentGivesTheSameResultsWhateverTheOthersDeclare() throws Exception {
+    // The same two windows in the opposite order, and first: it creates the windows both share
+    TwoWindowsModel neighbour = new TwoWindowsModel("recent", "last");
+    TwoWindowsModel model = new TwoWindowsModel("last", "recent");
+    Map<String, Instrument> bindings = Map.of("last", SAN, "recent", SAN);
+    Evaluator evaluator = evaluator(deploy(neighbour, bindings), deploy(model, bindings));
+
+    publishTrade(0);
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(model.seen)
+        .as("as when it runs alone: its inputs fire in the order it declared them")
+        .containsExactly("last: 1, 0", "last: 2, 2", "recent: 2, 2");
+    assertThat(neighbour.seen).containsExactly("last: 1, 0", "recent: 2, 2", "last: 2, 2");
+  }
+
+  @Test
+  void eachFailingDeploymentIsLoggedWithItsOwnCount(CapturedOutput output) throws Exception {
+    RecordingModel first = new RecordingModel(modelY);
+    first.fail = true;
+    RecordingModel second = new RecordingModel(modelY);
+    second.fail = true;
+    Evaluator evaluator =
+        evaluator(
+            deploy(first, Map.of("trades", SAN, "quotes", SAN)),
+            deploy(second, Map.of("trades", SAN, "quotes", SAN)));
+
+    publishTrade(0);
+    evaluator.doWork();
+
+    assertThat(output)
+        .contains("deployment 1 threw while evaluating (1 so far")
+        .contains("deployment 2 threw while evaluating (1 so far");
+    assertThat(runnerCounters.failedEvaluations()).as("the metric adds them up").isEqualTo(2);
+  }
+
+  @Test
   void eventsOfOtherInstrumentsDoNotReachTheWindows() throws Exception {
     RecordingModel y = new RecordingModel(modelY);
     Evaluator evaluator = evaluator(deploy(y, Map.of("trades", BBV, "quotes", BBV)));
@@ -468,6 +521,55 @@ class EvaluatorTest {
       // Every model of these tests has a "quotes" input
       quotesSeen.add(inputs.bestBidAsks("quotes").events().length);
       return publish ? output().set(0, lastTradeId) : null;
+    }
+  }
+
+  /**
+   * Reads the trades of one instrument through two windows, the last one and the last two, and
+   * writes down the newest trade of each at each evaluation.
+   */
+  private static final class TwoWindowsModel extends Indicator {
+
+    final List<String> seen = new ArrayList<>();
+    private final IndicatorConfiguration configuration;
+
+    TwoWindowsModel(String firstInput, String secondInput) {
+      this.configuration =
+          IndicatorConfiguration.builder()
+              .input(firstInput, TRADE, windowOf(firstInput))
+              .input(secondInput, TRADE, windowOf(secondInput))
+              .output("unused", "It only writes down what it sees")
+              .build();
+    }
+
+    @Override
+    public IndicatorConfiguration modelConfiguration() {
+      return configuration;
+    }
+
+    @Override
+    public String name() {
+      return "two-windows";
+    }
+
+    @Override
+    public String version() {
+      return "1.0.0";
+    }
+
+    @Override
+    protected @Nullable IndicatorOutput evaluate(ModelInputs inputs) {
+      seen.add(inputs.fired() + ": " + newest(inputs, "last") + ", " + newest(inputs, "recent"));
+      return null;
+    }
+
+    private static WindowDefinition windowOf(String input) {
+      return WindowDefinition.sliding(input.equals("last") ? 1 : 2);
+    }
+
+    private static long newest(ModelInputs inputs, String input) {
+      Trade[] trades = inputs.trades(input).events();
+      return trades.length == 0 ? 0 : trades[trades.length - 1].tradeId();
     }
   }
 

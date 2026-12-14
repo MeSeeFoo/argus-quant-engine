@@ -41,6 +41,9 @@ public abstract sealed class ModelRunner<O extends ModelOutput>
 
   final MutableModelInputs inputs;
 
+  // Of this deployment only, for its log: the counters add up every deployment's
+  private long failures = 0;
+
   /**
    * Creates the runner of a model with its inputs. Startup only.
    *
@@ -98,7 +101,9 @@ public abstract sealed class ModelRunner<O extends ModelOutput>
     try {
       return evaluateModel();
     } catch (RuntimeException failure) {
-      failureLog.error(failureMessage, counters.countFailedEvaluation(), failure);
+      counters.countFailedEvaluation();
+      failures++;
+      failureLog.error(failureMessage, failures, failure);
       return null;
     }
   }

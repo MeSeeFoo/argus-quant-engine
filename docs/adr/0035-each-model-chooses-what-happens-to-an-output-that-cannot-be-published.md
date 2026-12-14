@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-14
-- **Issues:** #112, #165
-- **Amends:** [0018](0018-output-policy-of-the-durable-path.md)
+- **Issues:** #112, #113, #114, #165
+- **Amends:** [0005](0005-the-engine-never-blocks-on-kafka.md), [0018](0018-output-policy-of-the-durable-path.md)
 
 ## Context
 
@@ -28,6 +28,8 @@ Whether a late output is still worth something depends on the model. A mid price
 ## Consequences
 
 - **Publishing is best effort, alerts included.** This amends 0018, whose "every output" and "every one" say what the engine tries to publish, not what is guaranteed to arrive. Alerts are never conflated, but one can be lost: with `DROP` as soon as a publisher refuses it, and with the retry if the buffer fills up or the engine stops.
+- **A full ring no longer always means a lost output.** 0005 drops and counts what does not fit in the ring to the Kafka sender; now a model may have it retried. The rest of 0005 stands: the evaluator never waits, and what waits is bounded.
+- An output a publisher can never accept, such as one too large for its transport, would hold back every later one of a deployment that retries, until newer ones push it out. `false` does not tell "not now" from "never", so each adapter must settle it when it is built (#113, #114).
 - A rule whose alerts must be auditable has to choose the retry. It matters most with `EDGE` and `HYSTERESIS` ([0033](0033-the-engine-owns-what-a-model-produces.md)): a dropped alert is not raised again until its condition clears and holds again.
 - The retry waits for the model's next output, which for an alert rule may take hours. Retrying sooner, on the evaluator's own cycle, is left for #165.
 - A lost alert can still be found by replaying the archived ticks: models are deterministic and run on event time ([0017](0017-multi-instrument-models-and-event-time.md)).

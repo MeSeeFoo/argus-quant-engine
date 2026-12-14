@@ -166,7 +166,7 @@ class PublisherServiceTest {
 
     assertThat(aeron.received).containsExactly("second", "third", "fourth");
     assertThat(log)
-        .contains("Dropped the oldest output waiting for a publisher")
+        .contains("Dropped the oldest output of deployment 1 waiting for a publisher")
         .contains("(1 so far");
     assertThat(counters.droppedOutputs()).isEqualTo(1);
     assertThat(counters.producedAlerts()).as("retries are not new outputs").isEqualTo(4);
@@ -185,7 +185,7 @@ class PublisherServiceTest {
 
     assertThat(kafka.received).containsExactly("first");
     assertThat(log)
-        .contains("A publisher threw instead of returning false")
+        .contains("A publisher threw on an output of deployment 1 instead of returning false")
         .contains("adapter bug");
     assertThat(counters.publisherFailures()).isEqualTo(1);
   }

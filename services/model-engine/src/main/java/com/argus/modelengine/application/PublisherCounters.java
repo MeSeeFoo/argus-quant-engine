@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * metrics read. Written on the evaluator thread; read from any thread. What each transport
  * publishes or refuses, and why, is counted by its adapter.
  *
- * <p>The {@code count} methods allocate nothing and return the new total, which a rate-limited log
- * can report.
+ * <p>The {@code count} methods allocate nothing. The service keeps each deployment's own counts,
+ * for its logs.
  */
 public final class PublisherCounters {
 
@@ -54,39 +54,23 @@ public final class PublisherCounters {
     return publisherFailures.get();
   }
 
-  /**
-   * Counts an indicator output handed over. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countProducedIndicator() {
-    return producedIndicators.incrementAndGet();
+  /** Counts an indicator output handed over. Evaluator thread. */
+  void countProducedIndicator() {
+    producedIndicators.incrementAndGet();
   }
 
-  /**
-   * Counts an alert handed over. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countProducedAlert() {
-    return producedAlerts.incrementAndGet();
+  /** Counts an alert handed over. Evaluator thread. */
+  void countProducedAlert() {
+    producedAlerts.incrementAndGet();
   }
 
-  /**
-   * Counts an output dropped to make room. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countDroppedOutput() {
-    return droppedOutputs.incrementAndGet();
+  /** Counts an output dropped to make room. Evaluator thread. */
+  void countDroppedOutput() {
+    droppedOutputs.incrementAndGet();
   }
 
-  /**
-   * Counts a publisher that threw. Evaluator thread.
-   *
-   * @return the count, this one included
-   */
-  long countPublisherFailure() {
-    return publisherFailures.incrementAndGet();
+  /** Counts a publisher that threw. Evaluator thread. */
+  void countPublisherFailure() {
+    publisherFailures.incrementAndGet();
   }
 }

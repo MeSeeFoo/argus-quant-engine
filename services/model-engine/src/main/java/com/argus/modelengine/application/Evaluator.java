@@ -24,14 +24,15 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The evaluator agent (ADR 0029): drains the Disruptor ring, appends each event to the windows of
- * its instrument and kind, runs every model that declared a window that fires, with all its inputs,
- * and hands what each one produces to the {@link PublisherService}.
+ * its instrument and kind, then runs every model that declared a window that fired, with all its
+ * inputs, and hands what each one produces to the {@link PublisherService}.
  *
  * <p>The windows are laid out at startup in one table, indexed by kind of event and then by
- * instrument id, each with the runners of the models that declared it. Deployments that declare the
- * same window on the same instrument share it, so each event is copied once per distinct window.
- * Routing an event is two array lookups and a loop over the windows of its cell. A new kind of
- * event needs a value of {@link MarketEventType} and its windows, not a new table.
+ * instrument id, each cell with the models that read its windows. Deployments that declare the same
+ * window on the same instrument share it, so each event is copied once per distinct window (ADR
+ * 0034). Routing an event is two array lookups, a loop over the windows of its cell and another
+ * over the models that read them. A new kind of event needs a value of {@link MarketEventType} and
+ * its windows, not a new table.
  *
  * <p>Runs on its own thread; the windows and the models are used only here, so they need no locks.
  * Allocation-free in steady state.
@@ -39,16 +40,14 @@ import org.slf4j.LoggerFactory;
 public final class Evaluator implements Agent {
 
   private static final Logger LOG = LoggerFactory.getLogger(Evaluator.class);
-  // Shared by every cell that no model reads: cells are replaced, never written to
-  private static final WindowSubscription<?>[] NO_WINDOWS = new WindowSubscription<?>[0];
 
   /** Events handled per duty cycle at most, so a burst never holds the thread for too long. */
   static final int BATCH_LIMIT = 256;
 
   private final EventPoller<MarketDataSlot> poller;
   private final RingOverflowMechanism ringOverflowMechanism;
-  // [event type index][instrument id]: the windows that take those events, with their runners
-  private final WindowSubscription<?>[][][] windows;
+  // [event type index][instrument id]: the windows that take those events, and who reads them
+  private final Cell[][] cells;
   private final PublisherService publisherService;
   // Created once: a method reference made at each poll would allocate
   private final EventPoller.Handler<MarketDataSlot> eventHandler = this::onEventHandler;
@@ -81,11 +80,11 @@ public final class Evaluator implements Agent {
     this.ringOverflowMechanism = ringOverflowMechanism;
     this.publisherService = publisherService;
     checkUniqueIds(models);
-    this.windows = windowsOfDeployedModels(models, instruments, runnerCounters);
+    this.cells = cellsOfDeployedModels(models, instruments, runnerCounters);
     for (DeployedModel deployed : models) {
       publisherService.register(deployed);
     }
-    LOG.info("Evaluating {} deployed models, with {} windows", models.size(), windowCount(windows));
+    LOG.info("Evaluating {} deployed models, with {} windows", models.size(), windowCount(cells));
   }
 
   /**
@@ -111,9 +110,10 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * Handles one slot of the ring: appends its event to every window of its instrument and kind and,
-   * for each one that fires, updates the inputs of the models that declared it and runs them, in
-   * the order they were deployed, publishing what each one produces before running the next.
+   * Handles one slot of the ring: appends its event to every window of its instrument and kind, and
+   * only then runs the models whose windows fired, once per window, in the order they were deployed
+   * and each one's windows in the order it declared them. So what a model sees and produces never
+   * depends on the other deployments. What each one produces is published before running the next.
    * Evaluator thread. Allocation-free.
    *
    * @param slot the slot, valid only during this call
@@ -123,21 +123,16 @@ public final class Evaluator implements Agent {
    */
   private boolean onEventHandler(MarketDataSlot slot, long sequence, boolean endOfBatch) {
     MarketEvent event = slot.event();
-    for (WindowSubscription<?> subscription : windows[slot.kind().index()][event.instrumentId()]) {
-      Window<?> fired = subscription.append(event);
+    Cell cell = cells[slot.kind().index()][event.instrumentId()];
+    // Every window first: a model reads all its windows, not only the one that fired
+    cell.append(event);
+    List<Subscription> subscriptions = cell.subscriptions();
+    // By index: a for-each would allocate an iterator
+    for (int i = 0; i < subscriptions.size(); i++) {
+      Subscription subscription = subscriptions.get(i);
+      Window<?> fired = subscription.window().fired;
       if (fired != null) {
-        List<ModelRunner<?>> runners = subscription.runners();
-        // By index: a for-each would allocate an iterator
-        for (int i = 0; i < runners.size(); i++) {
-          ModelRunner<?> runner = runners.get(i);
-          runner.update(fired, event);
-          // Never throws: the runner counts and logs a failing model itself, and returns null
-          ModelOutput output = runner.evaluate();
-          // Published before the next runner: each output is reused at its next evaluation
-          if (output != null && output.hasValue()) {
-            publisherService.publish(output);
-          }
-        }
+        runAndPublish(subscription.runner(), fired, event);
       }
     }
     handled++;
@@ -145,10 +140,28 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * Builds the table of windows: for every input of every deployed model, the window its cell
-   * already has with the same definition, or a new one at the end of the cell. Then the model's
-   * runner, with the views of its windows, joins the runners of each. Cells and runners keep the
-   * order the models were deployed in. Startup only.
+   * Runs one model on a window that fired, and publishes what it produces. Evaluator thread.
+   * Allocation-free.
+   *
+   * @param runner the model's runner
+   * @param fired the view of the window that fired
+   * @param event the event that made it fire, valid only during this call
+   */
+  private void runAndPublish(ModelRunner<?> runner, Window<?> fired, MarketEvent event) {
+    runner.update(fired, event);
+    // Never throws: the runner counts and logs a failing model itself, and returns null
+    ModelOutput output = runner.evaluate();
+    // Published before the next evaluation, which reuses the output
+    if (output != null && output.hasValue()) {
+      publisherService.publish(output);
+    }
+  }
+
+  /**
+   * Builds the table of cells: for every input of every deployed model, the window its cell already
+   * has with the same definition, or a new one. Then the model's runner, with the views of its
+   * windows, subscribes to each. Subscriptions keep the order the models were deployed in and, for
+   * each one, the order it declared its inputs in. Startup only.
    *
    * @param deployedModels every deployed model
    * @param instruments how many instruments the engine handles
@@ -156,12 +169,12 @@ public final class Evaluator implements Agent {
    * @return the table, indexed by kind of event and then by instrument id
    * @throws IllegalArgumentException if an input reads an instrument the engine does not handle
    */
-  private static WindowSubscription<?>[][][] windowsOfDeployedModels(
+  private static Cell[][] cellsOfDeployedModels(
       List<DeployedModel> deployedModels, int instruments, RunnerCounters runnerCounters) {
-    WindowSubscription<?>[][][] table = emptyTable(instruments);
+    Cell[][] table = emptyTable(instruments);
     for (DeployedModel deployed : deployedModels) {
       List<DeployedInput> inputs = deployed.inputs();
-      WindowSubscription<?>[] used = new WindowSubscription<?>[inputs.size()];
+      SharedWindow<?>[] used = new SharedWindow<?>[inputs.size()];
       String[] names = new String[inputs.size()];
       Window<?>[] views = new Window<?>[inputs.size()];
       for (int i = 0; i < inputs.size(); i++) {
@@ -170,27 +183,29 @@ public final class Evaluator implements Agent {
           throw new IllegalArgumentException(
               "input '" + input.name() + "' reads an instrument the engine does not handle");
         }
-        int type = input.eventType().index();
-        int id = input.instrumentId();
-        WindowDefinition definition = input.definition().window();
-        WindowSubscription<?> existing = find(table[type][id], definition);
-        if (existing == null) {
-          used[i] = WindowSubscription.of(EventWindow.of(input.eventType(), definition));
-          table[type][id] = withWindow(table[type][id], used[i]);
-        } else {
-          used[i] = existing;
-        }
+        used[i] = cellOf(table, input).findOrAdd(input.eventType(), input.definition().window());
         names[i] = input.name();
-        views[i] = used[i].window().view();
+        views[i] = used[i].window.view();
       }
       ModelRunner<?> runner =
           ModelRunner.of(deployed, new MutableModelInputs(names, views), runnerCounters);
       // Once per window: a deployment never declares the same window twice (DeployedModel)
-      for (WindowSubscription<?> subscription : used) {
-        subscription.runners().add(runner);
+      for (int i = 0; i < used.length; i++) {
+        cellOf(table, inputs.get(i)).subscriptions().add(new Subscription(used[i], runner));
       }
     }
     return table;
+  }
+
+  /**
+   * The cell of the events an input reads. Startup only.
+   *
+   * @param table the table of cells
+   * @param input the input, of an instrument the engine handles
+   * @return its cell
+   */
+  private static Cell cellOf(Cell[][] table, DeployedInput input) {
+    return table[input.eventType().index()][input.instrumentId()];
   }
 
   /**
@@ -211,103 +226,114 @@ public final class Evaluator implements Agent {
   }
 
   /**
-   * Creates the table of windows with no window in any cell. Startup only.
+   * Creates the table with every cell empty. Startup only.
    *
    * @param instruments how many instruments the engine handles
    * @return the table, indexed by kind of event and then by instrument id
    */
-  private static WindowSubscription<?>[][][] emptyTable(int instruments) {
-    WindowSubscription<?>[][][] table =
-        new WindowSubscription<?>[MarketEventType.COUNT][instruments][];
-    for (WindowSubscription<?>[][] byInstrument : table) {
-      Arrays.fill(byInstrument, NO_WINDOWS);
+  private static Cell[][] emptyTable(int instruments) {
+    Cell[][] table = new Cell[MarketEventType.COUNT][instruments];
+    for (Cell[] byInstrument : table) {
+      Arrays.setAll(byInstrument, instrument -> new Cell(new ArrayList<>(), new ArrayList<>()));
     }
     return table;
   }
 
   /**
-   * The window of a cell with a definition, if a deployment already declared it. A linear scan:
-   * startup only, over the few windows of one instrument and kind.
-   *
-   * @param cell the windows of one instrument and kind of event
-   * @param definition the window a deployment declares
-   * @return the window with that definition, or {@code null} if the cell has none
-   */
-  private static @Nullable WindowSubscription<?> find(
-      WindowSubscription<?>[] cell, WindowDefinition definition) {
-    for (WindowSubscription<?> subscription : cell) {
-      if (subscription.window().definition().equals(definition)) {
-        return subscription;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * A cell with one more window at its end. The cell given is left as it is: the copy replaces it
-   * in the table. Startup only, where copying a few entries costs nothing.
-   *
-   * @param cell the windows of one instrument and kind of event
-   * @param subscription the window to add
-   * @return a new cell, with the same windows followed by the new one
-   */
-  private static WindowSubscription<?>[] withWindow(
-      WindowSubscription<?>[] cell, WindowSubscription<?> subscription) {
-    WindowSubscription<?>[] grown = Arrays.copyOf(cell, cell.length + 1);
-    grown[cell.length] = subscription;
-    return grown;
-  }
-
-  /**
    * How many windows the table holds, for the log. Startup only.
    *
-   * @param table the table of windows
+   * @param table the table of cells
    * @return the number of distinct windows
    */
-  private static int windowCount(WindowSubscription<?>[][][] table) {
+  private static int windowCount(Cell[][] table) {
     int count = 0;
-    for (WindowSubscription<?>[][] byInstrument : table) {
-      for (WindowSubscription<?>[] cell : byInstrument) {
-        count += cell.length;
+    for (Cell[] byInstrument : table) {
+      for (Cell cell : byInstrument) {
+        count += cell.windows().size();
       }
     }
     return count;
   }
 
   /**
-   * A window of one instrument and kind of event, with the runners of the models that declared it:
-   * what the evaluator appends to, and which models to run when it fires. Generic, so one table
-   * holds every kind of event.
+   * What the evaluator does with the events of one kind and instrument: the windows to append them
+   * to, and the models to run when one fires. The lists grow only while the table is built.
    *
-   * @param window the window
-   * @param runners the runners of the deployments that declared it, in the order they were
-   *     deployed. Mutable only while the table is built: nothing else holds the list
-   * @param <E> the kind of event the window takes
+   * @param windows the distinct windows on those events. Their order has no effect on any model
+   * @param subscriptions which model reads which window, in the order the models run: as they were
+   *     deployed and, for each one, as it declared its inputs, whatever the others declare
    */
-  private record WindowSubscription<E extends MarketEvent>(
-      EventWindow<E> window, List<ModelRunner<?>> runners) {
+  private record Cell(List<SharedWindow<?>> windows, List<Subscription> subscriptions) {
 
     /**
-     * Creates the subscription of a new window, with no runner yet, for a window whose kind of
-     * event is only known at runtime. Startup only.
+     * Appends an event to every window, each of which keeps whether it fired. Allocation-free.
      *
-     * @param window the window
-     * @param <E> the kind of event the window takes
-     * @return the subscription
+     * @param event an event of the cell's kind and instrument, valid only during this call
      */
-    static <E extends MarketEvent> WindowSubscription<E> of(EventWindow<E> window) {
-      return new WindowSubscription<>(window, new ArrayList<>());
+    void append(MarketEvent event) {
+      // By index: a for-each would allocate an iterator
+      for (int i = 0; i < windows.size(); i++) {
+        windows.get(i).append(event);
+      }
     }
 
     /**
-     * Appends an event to the window. Allocation-free.
+     * The window with a definition, created if no deployment declared it yet. A linear scan:
+     * startup only, over the few windows of one instrument and kind.
+     *
+     * @param eventType the cell's kind of event
+     * @param definition the window a deployment declares
+     * @return the window, which every deployment that declares it shares
+     */
+    SharedWindow<?> findOrAdd(MarketEventType eventType, WindowDefinition definition) {
+      for (SharedWindow<?> window : windows) {
+        if (window.window.definition().equals(definition)) {
+          return window;
+        }
+      }
+      SharedWindow<?> added = new SharedWindow<>(EventWindow.of(eventType, definition));
+      windows.add(added);
+      return added;
+    }
+  }
+
+  /**
+   * A model that reads a window, and runs when it fires.
+   *
+   * @param window the window
+   * @param runner the model's runner
+   */
+  private record Subscription(SharedWindow<?> window, ModelRunner<?> runner) {}
+
+  /**
+   * A window and whether the last event made it fire, kept until every window of the cell has that
+   * event. Generic, so one table holds every kind of event.
+   *
+   * @param <E> the kind of event the window takes
+   */
+  private static final class SharedWindow<E extends MarketEvent> {
+
+    private final EventWindow<E> window;
+    // The window's view if the last event made it fire, null otherwise
+    private @Nullable Window<E> fired = null;
+
+    /**
+     * Wraps a new window. Startup only.
+     *
+     * @param window the window
+     */
+    SharedWindow(EventWindow<E> window) {
+      this.window = window;
+    }
+
+    /**
+     * Appends an event to the window and keeps whether it fired. Allocation-free.
      *
      * @param event an event of the window's kind, valid only during this call
-     * @return the window's view if it fires, {@code null} otherwise
      */
     @SuppressWarnings("unchecked") // The table is indexed by the window's own kind of event
-    @Nullable Window<E> append(MarketEvent event) {
-      return window.append((E) event);
+    void append(MarketEvent event) {
+      fired = window.append((E) event);
     }
   }
 }

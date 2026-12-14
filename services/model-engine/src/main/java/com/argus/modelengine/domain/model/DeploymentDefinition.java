@@ -1,6 +1,5 @@
 package com.argus.modelengine.domain.model;
 
-import java.math.BigDecimal;
 import java.util.Map;
 
 /**
@@ -13,14 +12,15 @@ import java.util.Map;
  * @param model the name of the model it runs
  * @param version the exact version of that model
  * @param instruments the instrument of each input, as {@code VENUE:SYMBOL}, by input name
- * @param parameters the values it sets, by parameter name; one left out takes its default
+ * @param parameters the values it sets, as decimal numbers, by parameter name; one left out takes
+ *     its default, but one left blank is not valid
  */
 public record DeploymentDefinition(
     long id,
     String model,
     String version,
     Map<String, String> instruments,
-    Map<String, BigDecimal> parameters) {
+    Map<String, String> parameters) {
 
   /** Copies the maps, so the record stays immutable. */
   public DeploymentDefinition {
