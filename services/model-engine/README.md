@@ -36,7 +36,7 @@ Spring builds the objects and starts the two agents, each on its own thread, thr
 
 ## Design
 
-The design of story 2.3, written before the code and refined as it is built. The reader agent on Aeron, its checks, the hand-off, the windows and the evaluator exist (#111), and so do the model outputs and the deployments from configuration (#112); the models to deploy and the publishers do not yet. The decisions and the alternatives discarded are in [ADR 0029](../../docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md).
+The design of story 2.3, written before the code and refined as it is built. The reader agent on Aeron, its checks, the hand-off, the windows and the evaluator exist (#111), and so do the model outputs and the deployments from configuration (#112); the publishers do not yet, and the only models are the [test models](#with-the-test-models). The decisions and the alternatives discarded are in [ADR 0029](../../docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md).
 
 Each model declares the windows it wants: over which instrument, which kind of event, and how many events. From that the engine works out at startup what to keep, and wakes each model when one of its windows fires.
 
@@ -331,6 +331,22 @@ Start the [feed gateway](../feed-gateway/README.md#running-it) as its README say
 ```
 
 Actuator listens on port **8082** (8080 is Apicurio in the [local environment](../../README.md#-local-environment) and 8081 the gateway): `http://localhost:8082/actuator/health`. Each JVM embeds its own driver in a generated directory of its own, so both run on one machine without sharing anything. Setting `-Daeron.dir` replaces that generated name: never give both JVMs the same value, because each driver deletes the directory on start.
+
+### With the test models
+
+The engine has no models of its own until the built-in ones of story 2.4, so it starts with nothing to run. [`TestModelEngineApplication`](src/test/java/com/argus/modelengine/TestModelEngineApplication.java) starts the same engine with two test models, deployed on `BINANCE:BTCUSDT` by [`application-test-models.yml`](src/test/resources/application-test-models.yml):
+
+```bash
+./mvnw -pl services/model-engine -am install -DskipTests
+./mvnw -pl services/model-engine spring-boot:test-run
+```
+
+| Model | Runs | Outputs | Parameter |
+| :--- | :--- | :--- | :--- |
+| [`mid-price`](src/test/java/com/argus/modelengine/testmodel/MidPrice.java) | on every top-of-book update | `mid`, `spread` | `max_spread`: nothing is published above it |
+| [`slice-volume`](src/test/java/com/argus/modelengine/testmodel/SliceVolume.java) | once every 5 trades | `volume`, and `duration` in seconds of event time | |
+
+They live in `src/test`, so they are never in the engine's jar. [`TestModelsEndToEndTest`](src/test/java/com/argus/modelengine/testmodel/TestModelsEndToEndTest.java) runs them from a deployment's definition to what a publisher receives.
 
 ### JVM flags
 

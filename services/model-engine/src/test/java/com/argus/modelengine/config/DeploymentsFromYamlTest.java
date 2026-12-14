@@ -32,7 +32,6 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ByteArrayResource;
 
 /** Deployments from the YAML a user writes to the models the evaluator runs. */
@@ -241,8 +240,10 @@ class DeploymentsFromYamlTest {
     };
   }
 
-  /** The models of the tests, each declared as a bean, as a real one is. */
-  @Configuration(proxyBeanMethods = false)
+  /**
+   * The models of the tests, each declared as a bean, as a real one is. Not a
+   * {@code @Configuration}, which the tests that start the whole engine would find and load.
+   */
   static class Models {
 
     @Bean
