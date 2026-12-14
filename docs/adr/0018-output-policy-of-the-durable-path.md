@@ -1,6 +1,6 @@
 # 0018. Output policy of the durable path
 
-- **Status:** Accepted, amended by [0032](0032-a-deployment-never-changes.md)
+- **Status:** Accepted, amended by [0032](0032-a-deployment-never-changes.md) and [0035](0035-each-model-chooses-what-happens-to-an-output-that-cannot-be-published.md)
 - **Date:** 2026-10-19
 - **Issues:** #11, #42
 

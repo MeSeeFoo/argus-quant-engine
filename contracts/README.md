@@ -109,7 +109,7 @@ Mid price and spread are derived values and are computed by the engine.
 | group 8 | `instruments` | `venue` + `symbol` per entry | Instruments the alert refers to, in slot order |
 | data 9 | `message` | `varStringEncoding` | Human-readable message |
 
-Groups and text must be written and read in this order, after the fixed fields. A deployment never changes, so its id traces every output back to the exact code and parameters that produced it ([ADR 0032](../docs/adr/0032-a-deployment-never-changes.md)).
+Groups and text must be written and read in this order, after the fixed fields. A deployment never changes, so its id traces every output back to the exact code and parameters that produced it ([ADR 0032](../docs/adr/0032-a-deployment-never-changes.md)). *Slot order* means the distinct instruments of the deployment's inputs, in the order of the first input that reads each ([ADR 0033](../docs/adr/0033-the-engine-owns-what-a-model-produces.md)).
 
 **`Heartbeat`** (16 bytes)
 

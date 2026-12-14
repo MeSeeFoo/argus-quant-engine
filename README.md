@@ -130,7 +130,7 @@ Models are templates: their instruments are left open, as named **slots**, and f
 ### Hot path
 
 - **Single-threaded agents** (Agrona `AgentRunner`), each on its own thread with a back-off idle strategy (threads cannot be pinned on Fargate). Locks are never taken on the hot path.
-- **Zero allocation in steady state.** The engine keeps the events its models need in pre-allocated, reused objects, and a model's windows are positions over them ([ADR 0029](docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md)). No boxed collections. SBE flyweights decode messages without creating objects. Allocation rate is checked with JFR.
+- **Zero allocation in steady state.** Each window keeps the events its models need in pre-allocated, reused objects ([ADR 0029](docs/adr/0029-models-declare-their-windows-and-the-engine-keeps-what-they-need.md)), and deployments that declare the same window share it ([ADR 0034](docs/adr/0034-deployments-share-identical-windows.md)). No boxed collections. SBE flyweights decode messages without creating objects. Allocation rate is checked with JFR.
 - **Event time.** Windows and the models' notion of "now" use the events' exchange timestamps, never the system clock, so replays and backtests give the same results as live runs.
 - **Kafka is decoupled** through an Agrona ring buffer and a separate publisher agent (see above).
 - **GC:** Generational ZGC, so that the remaining pauses stay short.
@@ -180,7 +180,7 @@ Models run **in-process** through the GraalVM Polyglot API, with GraalPy as the 
 
 ### Outputs on the durable path
 
-Every output goes to the fast path. On Kafka, **every alert** is published, while **indicator values are conflated**: the latest value per deployment and instrument, at most once per interval and only if it changed. Any value can be recomputed from the archived ticks and its deployment ([ADR 0018](docs/adr/0018-output-policy-of-the-durable-path.md)).
+Every output goes to the fast path. On Kafka, **every alert** is published, while **indicator values are conflated**: the latest value per deployment and instrument, at most once per interval and only if it changed. Any value can be recomputed from the archived ticks and its deployment ([ADR 0018](docs/adr/0018-output-policy-of-the-durable-path.md)). The engine never waits for a path that cannot take an output: each model chooses whether that output, an alert included, is dropped or retried ([ADR 0035](docs/adr/0035-each-model-chooses-what-happens-to-an-output-that-cannot-be-published.md)).
 
 ### PANIC button
 
